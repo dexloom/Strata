@@ -22,6 +22,7 @@
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include "strata/core/rtx40_q4.hpp"
 
 #include <algorithm>
 #include <type_traits>
@@ -5049,7 +5050,11 @@ void l2_prefetch_ranges(const L2PrefetchSet& set, void* stream) {
     }
     s.first_chunk[s.n] = total;
     if (total == 0) return;
-    static const int blocks_env = [] { const char* e = std::getenv("STRATA_L2_PF_BLOCKS"); return e != nullptr ? std::atoi(e) : 8; }();
+    static const int blocks_env = [] {
+        const char* e = std::getenv("STRATA_L2_PF_BLOCKS");
+        if (e != nullptr && e[0] != '\0') return std::atoi(e);
+        return strata::core::rtx40_q4_active() ? 16 : 8;
+    }();
     const unsigned blocks = (unsigned) std::max(1, std::min(blocks_env, 64));
     l2_prefetch_kernel<<<blocks, 128, 0, (cudaStream_t) stream>>>(s, total);
     check("l2_prefetch_ranges");

@@ -17,6 +17,7 @@
 #endif
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include "strata/core/rtx40_q4.hpp"
 
 #include <cfloat>
 #include <cmath>
@@ -3070,7 +3071,7 @@ bool df2_kv_fuse_opt_on() {
     static const bool on = [] {
         const char* e = std::getenv("STRATA_DF2_KV_FUSE");
         if (e != nullptr && e[0] != '\0') return e[0] == '1';
-        return strata::core::kqp_cuda_active();
+        return strata::core::kqp_cuda_active() || strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_DF2_KV_FUSE", true);
     }();
     return on;
 }
@@ -3345,8 +3346,9 @@ static int df2_q4_auto(int rows) {
             // <=3072: v31 (down 2048: 10.2 vs 12.3 us), <=6144: v40, >6144: v41 (gate+up 12288: 12.2 vs 14.2/14.3 us).
             return rows <= 3072 ? 31 : rows <= 6144 ? 40 : 41;
         }
-        if (df2_dev_is_sm120(dev)) {
-            // Measured RTX 5090 (sm_120) bitwise winners across all 16 Qwen4 & Flash-Next shapes:
+        if (df2_dev_is_sm120(dev) ||
+            (strata::core::rtx40_q4_active(dev) && strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_DF2_GEMM", true))) {
+            // Measured bitwise winners across Qwen4 & Flash-Next shapes (0-spill 1w x 1r / 1w x 8r on sm_89/sm_120):
             // <=3072: v31 (1w x 1r), <=6144: v40, >6144: v45 (1w x 8r).
             return rows <= 3072 ? 31 : rows <= 6144 ? 40 : 45;
         }
@@ -3372,8 +3374,9 @@ static int df2_q8_auto(int rows) {
             // <=3072: v24 (down/qkv/o/akp/sel), >3072: v15 (gate+up 12288: 18.8 vs 21.6/20.4 us).
             return rows <= 3072 ? 24 : 15;
         }
-        if (df2_dev_is_sm120(dev)) {
-            // Measured RTX 5090 (sm_120) bitwise winners across all 16 Qwen4 & Flash-Next shapes:
+        if (df2_dev_is_sm120(dev) ||
+            (strata::core::rtx40_q4_active(dev) && strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_DF2_GEMM", true))) {
+            // Measured bitwise winners across Qwen4 & Flash-Next shapes (0-spill on sm_89/sm_120):
             // <=3072: v24 (1w x 1r u2, 0 spill), >3072: v26 (1w x 1r u8, 0 spill; eliminates 12288-row cliff).
             return rows <= 3072 ? 24 : 26;
         }

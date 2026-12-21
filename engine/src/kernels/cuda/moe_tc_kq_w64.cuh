@@ -2601,6 +2601,10 @@ static int moe_w64_tc_mode(int& sm_cnt_out, bool exp_mode_default_ok) {
     // (measured -17.1% at T=64 on RTX 3090 vs base, rel_rms <= 1e-4; never enabled in _EXACT=1):
     // 1-launch All-TC (cp.async.cg + swizzled SMEM + persistent grid).
     if (c == 2) return 1;
+    if (c == 1 && strata::core::rtx40_q4_fast(dev) &&
+        strata::core::rtx40_q4_feature_fast("STRATA_RTX40_Q4_MOE_W64_TC", true)) {
+        return 1;
+    }
     if (c == 1 && strata::core::rtx30_q4_fast(dev) &&
         strata::core::rtx30_q4_feature_fast("STRATA_RTX30_Q4_MOE_W64_TC", true)) {
         return 1;

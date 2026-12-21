@@ -2979,7 +2979,7 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         const size_t ple_raw_row_max =
             ple_bf16_table ? (size_t) strata::kernels::PLE_ROW_BYTES_BF16
                            : (size_t) std::max(strata::kernels::PLE_ROW_BYTES, strata::kernels::PLE_ROW_BYTES_Q8_0);
-        if (ple_compact_on() && m.ple_raw_dev == nullptr &&
+        if ((ple_compact_on() || strata::kernels::ple_vram_ready()) && m.ple_raw_dev == nullptr &&
             cudaMalloc((void**) &m.ple_raw_dev, (size_t) T * strata::kernels::PLE_N_HEADS * ple_raw_row_max) != cudaSuccess) {
             m.ple_raw_dev = nullptr;
             (void) cudaGetLastError();
@@ -4855,6 +4855,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             pv[0] = pv[1];
             pv[1] = tok;
         }
+        // Zero-PCIe VRAM PLE table: copy only row indices (4 B/head) and gather+dequantize directly on GPU.
+        if (strata::kernels::ple_vram_ready() && m.ple_raw_dev != nullptr) {
+            m.ple_compact[buf] = 4;
+            return true;
+        }
         // STRATA_PLE_COMPACT=1: raw IQ4_NL or Q8_0 rows into the same pinned buffer; ple_land uploads and dequantizes on GPU.
         if (ple_compact_on() && m.ple_pageable[buf].empty() && m.ple_raw_dev != nullptr) {
             if (ss.ple.table->gather_raw_iq4nl(m.ple_rows[buf].data(), (size_t) T, (uint8_t*) m.ple_emb_host[buf])) {
@@ -5193,10 +5198,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             }
             // #1996: the pageable fallback (no RAM to pin) goes up through a pinned slot; the pinned buffers as before
             const int compact_fmt = m.ple_compact[ple_buf];
-            const size_t raw_row_b = compact_fmt == 3   ? (size_t) strata::kernels::PLE_ROW_BYTES_BF16
+            const size_t raw_row_b = compact_fmt == 4   ? sizeof(uint32_t)
+                                     : compact_fmt == 3 ? (size_t) strata::kernels::PLE_ROW_BYTES_BF16
                                      : compact_fmt == 2 ? (size_t) strata::kernels::PLE_ROW_BYTES_Q8_0
                                                         : (size_t) strata::kernels::PLE_ROW_BYTES;
             const size_t raw_bytes = (size_t) T * strata::kernels::PLE_N_HEADS * raw_row_b;
+            const void* compact_src = compact_fmt == 4 ? (const void*) m.ple_rows[ple_buf].data()
+                                                       : (const void*) m.ple_emb_host[ple_buf];
             // STRATA_PLE_COPY_STREAM: the raw rows go up on their own stream once the previous chunk's dequant has read
             // the buffer (ple_raw_free), and the compute stream waits for them (ple_copied) only at the dequant - the
             // DMA overlaps layer 0 instead of idling the compute queue.  ple_copied still marks that buffer's upload
@@ -5205,7 +5213,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             const cudaStream_t ple_up = ple_side ? m.ple_copy : m.cs;
             if ((ple_side && cudaStreamWaitEvent(m.ple_copy, m.ple_raw_free, 0) != cudaSuccess) ||
                 (compact_fmt != 0
-                     ? cudaMemcpyAsync(m.ple_raw_dev, m.ple_emb_host[ple_buf], raw_bytes, cudaMemcpyHostToDevice, ple_up)
+                     ? cudaMemcpyAsync(m.ple_raw_dev, compact_src, raw_bytes, cudaMemcpyHostToDevice, ple_up)
                      : m.ple_pageable[ple_buf].empty()
                      ? cudaMemcpyAsync(m.ple_emb, m.ple_emb_host[ple_buf], (size_t) T * N * 4, cudaMemcpyHostToDevice, m.cs)
                      : m.up_ring.h2d(m.ple_emb, m.ple_emb_host[ple_buf], (size_t) T * N * 4, m.cs)) !=
@@ -5216,7 +5224,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 return false;
             }
             if (compact_fmt != 0) {
-                if (compact_fmt == 3) {
+                if (compact_fmt == 4) {
+                    strata::kernels::ple_vram_gather_dequant(reinterpret_cast<const uint32_t*>(m.ple_raw_dev),
+                                                             T * strata::kernels::PLE_N_HEADS, m.ple_emb, m.cs);
+                } else if (compact_fmt == 3) {
                     strata::kernels::ple_bf16_dequant(m.ple_raw_dev, T * strata::kernels::PLE_N_HEADS, m.ple_emb, m.cs);
                 } else if (compact_fmt == 2) {
                     strata::kernels::ple_q8_0_dequant(m.ple_raw_dev, T * strata::kernels::PLE_N_HEADS, m.ple_emb, m.cs);

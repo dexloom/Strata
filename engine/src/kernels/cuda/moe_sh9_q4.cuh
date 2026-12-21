@@ -431,12 +431,16 @@ inline bool moe_sh9_kqp_type_ok(int ty) {
 }
 
 inline bool moe_sh9_iq_type_ok(int ty) {
-    return ty == 18 || ty == 21 || ty == 22 || ty == 23;
+    return ty == 16 || ty == 17 || ty == 18 || ty == 21 || ty == 22 || ty == 23 || ty == 29;
 }
 
 template<int TY, int NT>
 __device__ __forceinline__ void sh9_stage_iq_grid(uint32_t* sgrid, int tid) {
-    if constexpr (TY == 18) {
+    if constexpr (TY == 16) {
+        stage_iq2_split<256>(sgrid, iq2xxs_grid, tid, NT);
+    } else if constexpr (TY == 17) {
+        stage_iq2_split<512>(sgrid, iq2xs_grid, tid, NT);
+    } else if constexpr (TY == 18) {
         if (tid < 256) sgrid[tid] = iq3xxs_grid[tid];
         stage_iq3xxs_masks(sgrid, tid, NT);
     } else if constexpr (TY == 21) {
@@ -478,8 +482,8 @@ __global__ void __launch_bounds__(512) native_gu_fused_iq_sh9_kernel(const unsig
     constexpr int kWarps = NT / 32;   // 16
     constexpr int xb = 64;            // 2048 / 32
     constexpr int hb = 16;            //  512 / 32
-    constexpr bool kStageSplit = (TG == 18 || TG == 21 || TG == 22);
-    constexpr int kGridN = (TG == 22) ? 2048 : (TG == 21) ? 1024 : (TG == 18) ? 512 : 1;
+    constexpr bool kStageSplit = (TG == 16 || TG == 17 || TG == 18 || TG == 21 || TG == 22);
+    constexpr int kGridN = (TG == 22) ? 2048 : (TG == 21 || TG == 17) ? 1024 : (TG == 18 || TG == 16) ? 512 : 1;
     __shared__ uint32_t sgrid[kGridN];
     __shared__ float res[LDS_NT][64];
     extern __shared__ int sx_raw[];
@@ -712,8 +716,8 @@ __global__ void __launch_bounds__(512) native_down_lds_iq_sh9_kernel(const unsig
     constexpr int NT = 512;
     constexpr int kWarps = NT / 32;   // 16
     constexpr int hb = 16;            // 512 / 32
-    constexpr bool kStageSplit = (TD == 18 || TD == 21 || TD == 22);
-    constexpr int kGridN = (TD == 22) ? 2048 : (TD == 21) ? 1024 : (TD == 18) ? 512 : 1;
+    constexpr bool kStageSplit = (TD == 16 || TD == 17 || TD == 18 || TD == 21 || TD == 22);
+    constexpr int kGridN = (TD == 22) ? 2048 : (TD == 21 || TD == 17) ? 1024 : (TD == 18 || TD == 16) ? 512 : 1;
     __shared__ uint32_t sgrid[kGridN];
     extern __shared__ int sh_raw[];
     const block_q8_1* s_hq = reinterpret_cast<const block_q8_1*>(sh_raw);

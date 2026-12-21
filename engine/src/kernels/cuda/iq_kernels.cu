@@ -41,6 +41,7 @@
 #ifdef STRATA_RTX30_CUDA
 #include "strata/core/rtx30_q4.hpp"
 #endif  // STRATA_RTX30_CUDA
+#include "strata/core/rtx40_q4.hpp"
 #include "strata/core/kqp_cuda.hpp"
 
 #define GGML_COMMON_DECL_CUDA
@@ -8621,11 +8622,12 @@ static bool sh9_dev_cc_ok() {
 
 static bool iq3_sh9_env() {
     const char* v = std::getenv("STRATA_IQ3_SH9");
-#ifdef STRATA_RTX30_CUDA
     if (v != nullptr && v[0] != '\0') return std::atoi(v) != 0;
+    if (strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_IQ3_SH9", true)) return true;
+#ifdef STRATA_RTX30_CUDA
     return strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_IQ3_SH9", true);
 #else  // not STRATA_RTX30_CUDA: the base text
-    return v != nullptr && v[0] != '\0' && std::atoi(v) != 0;
+    return false;
 #endif  // STRATA_RTX30_CUDA
 }
 
@@ -8660,7 +8662,9 @@ static bool native_expert_sh9_base_enabled(int env_tri) {
     return cur == 2;
 }
 static bool kqp_sh9_active() {
-    return strata::core::kqp_cuda_active() && native_expert_sh9_env_tri() != 0 && kqp_sm120_dev() && gu_nt512();
+    if (native_expert_sh9_env_tri() == 0) return false;
+    if (strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_SH9", true) && iq3_sh9_nt512_ok(true)) return true;
+    return strata::core::kqp_cuda_active() && kqp_sm120_dev() && gu_nt512();
 }
 #endif
 
@@ -8730,10 +8734,13 @@ bool native_expert_grouped_sh9(const NativeExpertLayout& L, const unsigned long 
         case 14: launch_pdl(native_gu_fused_sh9_kernel<14>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
 #endif
         case 42: launch_pdl(native_gu_fused_sh9_kernel<42>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
+        case 16: launch_pdl(native_gu_fused_iq_sh9_kernel<16, true>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
+        case 17: launch_pdl(native_gu_fused_iq_sh9_kernel<17, true>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
         case 18: launch_pdl(native_gu_fused_iq_sh9_kernel<18, true>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
         case 21: launch_pdl(native_gu_fused_iq_sh9_kernel<21, true>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
         case 22: launch_pdl(native_gu_fused_iq_sh9_kernel<22, true>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
         case 23: launch_pdl(native_gu_fused_iq_sh9_kernel<23, true>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
+        case 29: launch_pdl(native_gu_fused_iq_sh9_kernel<29, true>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
         default: return false;
     }
     const dim3 gl_dn((unsigned) ((L.n_embd + LDS_RB - 1) / LDS_RB), (unsigned) (cap_groups + 1));
@@ -8748,10 +8755,13 @@ bool native_expert_grouped_sh9(const NativeExpertLayout& L, const unsigned long 
         case 14: launch_pdl(native_down_lds_sh9_kernel<14>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
 #endif
         case 42: launch_pdl(native_down_lds_sh9_kernel<42>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
+        case 16: launch_pdl(native_down_lds_iq_sh9_kernel<16, true>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
+        case 17: launch_pdl(native_down_lds_iq_sh9_kernel<17, true>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
         case 18: launch_pdl(native_down_lds_iq_sh9_kernel<18, true>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
         case 21: launch_pdl(native_down_lds_iq_sh9_kernel<21, true>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
         case 22: launch_pdl(native_down_lds_iq_sh9_kernel<22, true>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
         case 23: launch_pdl(native_down_lds_iq_sh9_kernel<23, true>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
+        case 29: launch_pdl(native_down_lds_iq_sh9_kernel<29, true>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
         default: return false;
     }
     strata::dispatch::kernel(strata::dispatch::kExpert, 2, L.gu_type, (int) L.n_embd, (int) L.n_ff, L.d_type);
@@ -9244,10 +9254,13 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         const dim3 gl_gu((unsigned) (L.n_ff / 32), (unsigned) cap_groups);
         const size_t sh_gu = (size_t) LDS_NT * (size_t) (L.n_embd / 32) * sizeof(block_q8_1);
         switch (L.gu_type) {
+            case 16: launch_pdl(native_gu_fused_iq_sh9_kernel<16, false>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, (const uint8_t*) nullptr, (const uint8_t*) nullptr, (block_q8_1*) nullptr, 0); break;
+            case 17: launch_pdl(native_gu_fused_iq_sh9_kernel<17, false>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, (const uint8_t*) nullptr, (const uint8_t*) nullptr, (block_q8_1*) nullptr, 0); break;
             case 18: launch_pdl(native_gu_fused_iq_sh9_kernel<18, false>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, (const uint8_t*) nullptr, (const uint8_t*) nullptr, (block_q8_1*) nullptr, 0); break;
             case 21: launch_pdl(native_gu_fused_iq_sh9_kernel<21, false>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, (const uint8_t*) nullptr, (const uint8_t*) nullptr, (block_q8_1*) nullptr, 0); break;
             case 22: launch_pdl(native_gu_fused_iq_sh9_kernel<22, false>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, (const uint8_t*) nullptr, (const uint8_t*) nullptr, (block_q8_1*) nullptr, 0); break;
             case 23: launch_pdl(native_gu_fused_iq_sh9_kernel<23, false>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, (const uint8_t*) nullptr, (const uint8_t*) nullptr, (block_q8_1*) nullptr, 0); break;
+            case 29: launch_pdl(native_gu_fused_iq_sh9_kernel<29, false>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, (const uint8_t*) nullptr, (const uint8_t*) nullptr, (block_q8_1*) nullptr, 0); break;
             default: break;
         }
         const dim3 gl_dn((unsigned) ((L.n_embd + LDS_RB - 1) / LDS_RB), (unsigned) cap_groups);
@@ -9255,18 +9268,24 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         if (moe_sh9_iq_type_ok(L.d_type)) {
             if (cap_groups > 8) {
                 switch (L.d_type) {
+                    case 16: launch_pdl(native_down_lds_iq_sh9_kernel<16, false>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
+                    case 17: launch_pdl(native_down_lds_iq_sh9_kernel<17, false>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                     case 18: launch_pdl(native_down_lds_iq_sh9_kernel<18, false>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                     case 21: launch_pdl(native_down_lds_iq_sh9_kernel<21, false>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                     case 22: launch_pdl(native_down_lds_iq_sh9_kernel<22, false>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                     case 23: launch_pdl(native_down_lds_iq_sh9_kernel<23, false>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
+                    case 29: launch_pdl(native_down_lds_iq_sh9_kernel<29, false>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                     default: break;
                 }
             } else {
                 switch (L.d_type) {
+                    case 16: launch_pdl(native_down_lds_kernel<16>, gl_dn, dim3(256), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const int32_t*) nullptr); break;
+                    case 17: launch_pdl(native_down_lds_kernel<17>, gl_dn, dim3(256), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const int32_t*) nullptr); break;
                     case 18: launch_pdl(native_down_lds_kernel<18>, gl_dn, dim3(256), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const int32_t*) nullptr); break;
                     case 21: launch_pdl(native_down_lds_kernel<21>, gl_dn, dim3(256), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const int32_t*) nullptr); break;
                     case 22: launch_pdl(native_down_lds_kernel<22>, gl_dn, dim3(256), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const int32_t*) nullptr); break;
                     case 23: launch_pdl(native_down_lds_kernel<23>, gl_dn, dim3(256), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const int32_t*) nullptr); break;
+                    case 29: launch_pdl(native_down_lds_kernel<29>, gl_dn, dim3(256), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const int32_t*) nullptr); break;
                     default: break;
                 }
             }
@@ -9682,10 +9701,13 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         } else if (iq3_sh9_env() && iq3_sh9_nt512_ok(true) && sh9_dev_cc_ok() && L.n_embd == 2048 && L.n_ff == 512 &&
                    cap_groups > 8 && moe_sh9_iq_type_ok(L.d_type)) {
             switch (L.d_type) {
+                case 16: launch_pdl(native_down_lds_iq_sh9_kernel<16, false>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
+                case 17: launch_pdl(native_down_lds_iq_sh9_kernel<17, false>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                 case 18: launch_pdl(native_down_lds_iq_sh9_kernel<18, false>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                 case 21: launch_pdl(native_down_lds_iq_sh9_kernel<21, false>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                 case 22: launch_pdl(native_down_lds_iq_sh9_kernel<22, false>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                 case 23: launch_pdl(native_down_lds_iq_sh9_kernel<23, false>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
+                case 29: launch_pdl(native_down_lds_iq_sh9_kernel<29, false>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const uint8_t*) nullptr, (const block_q8_1*) nullptr, (float*) nullptr, 0); break;
                 default: break;
             }
 #endif

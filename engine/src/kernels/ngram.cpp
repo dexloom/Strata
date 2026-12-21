@@ -628,6 +628,30 @@ const char* PleTable::format() const { return impl_->fmt->name; }
 PleIo PleTable::mode() const { return impl_->mode; }
 uint64_t PleTable::rows() const { return impl_->n_rows; }
 uint64_t PleTable::table_bytes() const { return impl_->n_rows * (uint64_t) impl_->rb; }
+const uint8_t* PleTable::raw_data() const { return impl_->data; }
+int PleTable::raw_format_code() const {
+    if (impl_->data == nullptr || impl_->fmt == nullptr) return 0;
+    if (impl_->fmt->fmt == PleFormat::IQ4_NL) return 1;
+    if (impl_->fmt->fmt == PleFormat::Q8_0) return 2;
+    if (impl_->fmt->fmt == PleFormat::BF16) return 3;
+    return 0;
+}
+void PleTable::drop_host_pages() {
+    std::lock_guard<std::recursive_mutex> lk(impl_->mu);
+    if (impl_->data == nullptr || impl_->n_rows == 0) return;
+    const uint64_t bytes = impl_->n_rows * (uint64_t) impl_->rb;
+    if (impl_->locked) {
+        strata::platform::unlock_resident((void*) impl_->data, bytes);
+        impl_->locked = false;
+    }
+#if !defined(_WIN32)
+    const uintptr_t page = 4096;
+    const uintptr_t a0 = (uintptr_t) impl_->data & ~(page - 1);
+    const uintptr_t a1 = ((uintptr_t) impl_->data + (uintptr_t) bytes + page - 1) & ~(page - 1);
+    if (a1 > a0) (void) madvise((void*) a0, a1 - a0, MADV_DONTNEED);
+#endif
+    impl_->faulted = false;
+}
 uint64_t PleTable::bytes_read() const { return impl_->bytes_read; }
 
 void PleTable::read_row(uint32_t row, float* out160) const {

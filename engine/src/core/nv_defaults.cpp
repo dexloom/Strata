@@ -5,6 +5,7 @@
 #include "strata/core/emulate.hpp"
 #include "strata/core/q4_arch_switch.hpp"
 #include "strata/core/q4_opt.hpp"
+#include "strata/core/rtx40_q4.hpp"
 #ifdef STRATA_RTX30_CUDA
 #include "strata/core/rtx30_q4.hpp"
 #endif  // STRATA_RTX30_CUDA
@@ -165,9 +166,29 @@ std::vector<std::pair<std::string, std::string>> nv_default_env(int major, int m
             {"STRATA_PREFILL_CPU_SHARE_MAX", "6144"},
         };
 #ifdef STRATA_Q4_OPT
-        if (strata::core::q4_opt_enabled() && q4_arch_enabled()) {
+        if (strata::core::q4_opt_enabled() && (q4_arch_enabled() || strata::core::rtx40_q4_env_enabled())) {
             t.push_back({"STRATA_QFUSE", "1"});
             t.push_back({"STRATA_SMALL_UNR", "3"});
+        }
+        if (strata::core::q4_opt_enabled() && strata::core::rtx40_q4_env_enabled()) {
+            // Ada Lovelace (sm_89) Qwen4-35B-A3B bit-exact speed stack (STRATA_RTX40_Q4=0 disables):
+            t.push_back({"STRATA_PLE_BATCH", "1"});
+            t.push_back({"STRATA_KQP_CUDA", "1"});
+            t.push_back({"STRATA_BATCH_SIDE_MIXER", "1"});
+            t.push_back({"STRATA_BATCH_QSA_STREAM_OPT", "1"});
+            t.push_back({"STRATA_BATCH_SLOT_RUNS", "1"});
+            t.push_back({"STRATA_SUFFIX_SHADOW", "1"});
+            t.push_back({"STRATA_SOLO_DF2_DEFER", "1"});
+            t.push_back({"STRATA_BATCH_WIDE_DF2", "1"});
+            t.push_back({"STRATA_BATCH_ASYNC_COMMIT", "1"});
+            if (cudart_version >= 13000 && !is_hip_build()) {
+                t.push_back({"STRATA_DF_PLE", "1"});
+            }
+            // High-VRAM sm_89 (>= 32 GiB, e.g. 48 GB RTX 4090 / RTX 6000 Ada): zero-PCIe residency & L2 prefetch.
+            if (main_vram_bytes >= strata::core::kRtx40HighVramBytes) {
+                t.push_back({"STRATA_EMBED_VRAM", "1"});
+                t.push_back({"STRATA_L2_PF", "1"});
+            }
         }
 #endif
         if (adapt_fetch_default_card(major, minor, main_vram_bytes)) t.push_back({"STRATA_ADAPT_FETCH", "2"});
