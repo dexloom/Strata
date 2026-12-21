@@ -25,6 +25,7 @@ struct Card {
     int sms = 0;
     bool s86 = false;    // the sm_86 rule class, s86_class below: compute capability 8.0, 8.6 or 8.9 (appended last: the aggregate initializers {s120, s121, sms} of the callers and the test stay valid)
     bool mid_all = false;   // sm_120 with 150+ SMs (RTX 5090: 170, RTX PRO 6000: 188) takes the 100-149 SM mid rule too, for the K-quant pairs of the wide class only (the `wide` argument): 128 rows from above kS120MidAvg (STRATA_PF_S120_MID_ALL; false = the rule as it was)
+    bool kq_ada = false;    // an RTX 40 (compute capability 8.9) card under STRATA_RTX40_Q4 (moe_fused_iq.cu sets it; STRATA_RTX40_Q4_KQ_TILE=0 clears it): the K-quant line of the 80-99 SM cards reaches 100-144 SMs too.  NOT measured: no MMQ / fused table exists for a card of this size (false = the rule as it was)
 };
 
 // The compute capabilities that take the sm_86 rules (the 80+ SM default, the staged default of the 40-79 SM cards, the staged / wide tile lines, the Gyro-S default of fused_tq_default.hpp).  8.6 is the class
@@ -98,7 +99,9 @@ constexpr Pick pick(const Card& c, int64_t n, int n_expert, bool staged = false,
     // Q4_K / Q8_0 1.83 1.73 1.72 1.40 1.07 0.98 0.91, Q5_K / Q8_0 1.79 1.69 1.69 1.33 1.04 0.98 0.89 (par/RESULTS-KQ-DEFAULT.md).  Only 80-99 SMs: the card measured has 84 (the A40 and RTX 3090 class are the same size); the A100 and
     // RTX 40 class (108 SMs and up) keep the rule above, and nothing smaller than 300 tokens was measured.  The 40-79 SM cards take 128 rows from every size through the staged rule above; sm_120 is not touched (the RTX PRO 5000's
     // pick, 64 below 56 rows an expert and 128 above, is right for the 43-layer Q4_K / Q5_1 pair).
-    if (kq != 0 && c.s86 && c.sms >= 80 && c.sms <= 144 && avg >= kKqMinAvg) return {2, Why::kS86Kq};
+    // Card::kq_ada (an RTX 40 card under STRATA_RTX40_Q4, 100 to 144 SMs: the RTX 4090 has 128): the same pick, taken on the RTX 4090's end-to-end rows of the pull request that added it, with no one-layer table as the
+    // ones above.  It is a flag of the card, not of the class: an A100 (8.0, 108 SMs) and an RTX 4090 without the switch keep the rule above, as the sentence before says and tests/prefill/fused_tile_rule_test.cpp pins.
+    if (kq != 0 && c.s86 && c.sms >= 80 && (c.sms < 100 || (c.kq_ada && c.sms <= 144)) && avg >= kKqMinAvg) return {2, Why::kS86Kq};
     // The two Q8_0-down pairs (kq == 2) on an sm_120 card with 100 to 149 SMs (RTX PRO 5000; the rule above gives it 128 rows from 56 rows an expert, so this line moves launches of 5.8 to 56 rows an expert from 64 to 128): the same
     // one-layer test on the RTX PRO 5000 (sm_120, 110 SMs, CUDA 13.2), MMQ ms / fused ms, three repetitions, 300 / 1,000 / 2,048 tokens, today's pick against tile 128 (range of the three): Q4_K / Q8_0 1.18 [1.15, 1.19] /
     // 1.43 [1.42, 1.45] / 1.47 [1.46, 1.47] against 1.52 [1.50, 1.54] / 1.51 [1.50, 1.52] / 1.56 [1.55, 1.57]; Q5_K / Q8_0 0.94 [0.94, 0.95] / 1.20 [1.20, 1.21] / 1.35 [1.35, 1.35] against 1.46 [1.45, 1.48] / 1.44 [1.44, 1.46] /

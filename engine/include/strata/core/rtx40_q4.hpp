@@ -83,7 +83,9 @@ inline Rtx40Request rtx40_q4_resolve(const char* q, const char* ex, const char* 
 #endif
 }
 
-inline Rtx40Request rtx40_q4_request() {
+/// The request as the environment gives it at this moment.  nv_default_env (the start-up table) reads it this way:
+/// its test changes STRATA_RTX40_Q4 between calls.
+inline Rtx40Request rtx40_q4_request_now() {
     const char* d = std::getenv("STRATA_DEFAULTS");
     const bool defaults026 = (d != nullptr && d[0] == '0' && d[1] == '2' && d[2] == '6' && d[3] == '\0');
     return rtx40_q4_resolve(
@@ -95,8 +97,16 @@ inline Rtx40Request rtx40_q4_request() {
         defaults026);
 }
 
+/// The request, read once (as rtx30_q4_request is): every rtx40_q4_mode / _active / _fast / _feature_* question asks
+/// it, several of them once per prompt GEMM, and it was six getenv calls each time.  Nothing in the engine writes
+/// these variables after start.
+inline Rtx40Request rtx40_q4_request() {
+    static const Rtx40Request r = rtx40_q4_request_now();
+    return r;
+}
+
 inline bool rtx40_q4_env_enabled() {
-    return rtx40_q4_request().mode != 0;
+    return rtx40_q4_request_now().mode != 0;
 }
 
 inline bool rtx40_card_props_ok(int major, int minor, int integrated, uint64_t total_mem, int mp_count) {

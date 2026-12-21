@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace strata::prefill::ada_fp8 {
@@ -37,6 +38,18 @@ inline constexpr float kFp8E4M3Max = 448.0f;
 inline bool enabled_for_device(int dev) {
     if (!strata::core::rtx40_q4_fast(dev)) return false;
     return strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_FP8", true);
+}
+
+// STRATA_RTX40_Q4_FP8_TAIL=1 (opt-in, off by default): cuBLASLt's FP8 kernels take row counts that are a multiple of 16
+// only, so a product of T rows with T % 16 != 0 never reached this path.  With the switch, gemm.cu splits such a
+// product into its first T - T % 16 rows (this path) and the 1..15 rows left (the FP16 path).  Not built or run on a card
+// yet: opt-in until it is measured for speed and for KLD.
+inline bool tail_split() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_RTX40_Q4_FP8_TAIL");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
 }
 
 inline int min_t_threshold() {
@@ -166,6 +179,28 @@ struct CachedWeight {
     int type = -1;
 };
 
+// One cuBLASLt algorithm per GEMM shape, as gemm_mxfp8.cuh and gemm_ampere_i8.cuh keep theirs: the heuristic is asked
+// once per (N, T, K), not once per product.  A shape cuBLASLt has no FP8 kernel for is remembered too (ok == false), so
+// it costs one query and afterwards falls back before anything is quantized.
+struct ShapeKey {
+    int64_t n, t, k;
+    bool operator==(const ShapeKey& o) const { return n == o.n && t == o.t && k == o.k; }
+};
+
+struct ShapeKeyHash {
+    size_t operator()(const ShapeKey& s) const {
+        size_t h = (size_t) s.n * 2654435761u;
+        h ^= (size_t) s.t * 2246822519u + 0x9e3779b9u + (h << 6) + (h >> 2);
+        h ^= (size_t) s.k * 3266489917u + 0x9e3779b9u + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+struct CachedAlgo {
+    bool ok = false;
+    cublasLtMatmulAlgo_t algo{};
+};
+
 struct State {
     cublasLtHandle_t lt = nullptr;
     void* ws = nullptr;
@@ -190,6 +225,10 @@ struct State {
     // Cached FP8 dense weights (keyed by device weight pointer)
     std::unordered_map<const void*, CachedWeight> w_cache;
     size_t w_cache_bytes = 0;
+    // Weights an earlier call found no room for (the budget below, or the free-VRAM reserve): not asked again, so a
+    // card whose expert cache fills it pays cudaMemGetInfo once a weight, not once a product.
+    std::unordered_set<const void*> w_rejected;
+    std::unordered_map<ShapeKey, CachedAlgo, ShapeKeyHash> algos;
     static constexpr size_t kMaxWCacheBytes = 3ull << 30;
     static constexpr size_t kMinFreeReserve = 4ull << 30;
 
@@ -210,16 +249,39 @@ struct State {
         cached_epoch = 0;
     }
 
-    void rebind_ws(void* workspace, size_t bytes) {
+    // The cached algorithms were chosen under the workspace limit of the time: another size asks the heuristic again.
+    void set_ws(void* workspace, size_t bytes) {
+        if (bytes != ws_bytes) algos.clear();
         ws = workspace;
         ws_bytes = bytes;
+    }
+
+    void rebind_ws(void* workspace, size_t bytes) {
+        set_ws(workspace, bytes);
         invalidate_x();
+    }
+
+    /// The weight is held as FP8 already: run_fp8 then reads neither the Q8_0 blocks nor an FP16 image of it, so the
+    /// caller need not dequantize.
+    bool has_weight(const void* key, int ggml_type, int64_t N, int64_t K) const {
+        if (key == nullptr) return false;
+        const auto it = w_cache.find(key);
+        return it != w_cache.end() && it->second.N == N && it->second.K == K && it->second.type == ggml_type;
+    }
+
+    /// false: no key (the caller's weight is not cacheable), or an earlier call found no room for this weight.  The
+    /// caller then leaves this path before it dequantizes anything for it.
+    bool may_cache(const void* key) const { return key != nullptr && w_rejected.count(key) == 0; }
+
+    /// false: cuBLASLt answered an earlier product of this shape with no FP8 algorithm.
+    bool shape_ok(int64_t T, int64_t N, int64_t K) const {
+        const auto it = algos.find(ShapeKey{N, T, K});
+        return it == algos.end() || it->second.ok;
     }
 
     bool init(void* workspace, size_t bytes) {
         if (failed) return false;
-        ws = workspace;
-        ws_bytes = bytes;
+        set_ws(workspace, bytes);
         if (inited) return true;
         if (cublasLtCreate(&lt) != CUBLAS_STATUS_SUCCESS ||
             cudaMalloc((void**) &d_x_scale, sizeof(float)) != cudaSuccess ||
@@ -279,11 +341,25 @@ struct State {
         if (it != w_cache.end() && it->second.N == N && it->second.K == K && it->second.type == ggml_type) {
             return &it->second;
         }
+        if (w_rejected.count(key) != 0) return nullptr;
+        if (w_q8_0 == nullptr && w_16 == nullptr) return nullptr;   // a miss needs a source (the caller asked has_weight first)
+        if (it != w_cache.end()) {
+            // The same address now holds another matrix: emplace below would keep the old entry (and leak the new one).
+            (void) cudaStreamSynchronize(stream);
+            if (it->second.fp8) (void) cudaFree(it->second.fp8);
+            if (it->second.scale) (void) cudaFree(it->second.scale);
+            w_cache_bytes -= (size_t) it->second.N * (size_t) it->second.K;
+            w_cache.erase(it);
+        }
         const size_t bytes = (size_t) N * (size_t) K;
-        if (w_cache_bytes + bytes > kMaxWCacheBytes) return nullptr;
+        if (w_cache_bytes + bytes > kMaxWCacheBytes) {
+            w_rejected.insert(key);
+            return nullptr;
+        }
         size_t fb = 0, tb = 0;
         if (cudaMemGetInfo(&fb, &tb) != cudaSuccess || fb < bytes + kMinFreeReserve) {
             (void) cudaGetLastError();
+            w_rejected.insert(key);
             return nullptr;
         }
         CachedWeight cw{};
@@ -292,6 +368,7 @@ struct State {
             (void) cudaGetLastError();
             if (cw.fp8) (void) cudaFree(cw.fp8);
             if (cw.scale) (void) cudaFree(cw.scale);
+            w_rejected.insert(key);
             return nullptr;
         }
         if (cudaMemsetAsync(d_amax, 0, sizeof(uint32_t), stream) != cudaSuccess) {
@@ -334,13 +411,17 @@ struct State {
         if (ldy != 0 && ldy != N) return false;
         if (w_key == nullptr) return false;
 
+        const ShapeKey skey{N, T, K};
+        auto ai = algos.find(skey);
+        if (ai != algos.end() && !ai->second.ok) return false;   // no FP8 algorithm for this shape: nothing is quantized
+
         const CachedWeight* cw = get_or_cache_weight(w_key, ggml_type, w_q8_0, w_16, w_is_bf16, N, K, stream);
         if (cw == nullptr) return false;
         if (!ensure_x(X, x_is_bf16, x_epoch, T, K, stream)) return false;
 
         cublasLtMatmulDesc_t desc = nullptr;
         cublasLtMatrixLayout_t layA = nullptr, layB = nullptr, layC = nullptr;
-        cublasLtMatmulPreference_t pref = nullptr;
+        cublasLtMatmulPreference_t pref = nullptr;   // made only for a shape the heuristic has not answered yet
         auto cleanup = [&] {
             if (pref) cublasLtMatmulPreferenceDestroy(pref);
             if (layC) cublasLtMatrixLayoutDestroy(layC);
@@ -360,24 +441,34 @@ struct State {
             cublasLtMatmulDescSetAttribute(desc, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER, &b_scale, sizeof(b_scale)) != CUBLAS_STATUS_SUCCESS ||
             cublasLtMatrixLayoutCreate(&layA, CUDA_R_8F_E4M3, (uint64_t) K, (uint64_t) N, K) != CUBLAS_STATUS_SUCCESS ||
             cublasLtMatrixLayoutCreate(&layB, CUDA_R_8F_E4M3, (uint64_t) K, (uint64_t) T, K) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatrixLayoutCreate(&layC, CUDA_R_32F, (uint64_t) N, (uint64_t) T, N) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatmulPreferenceCreate(&pref) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatmulPreferenceSetAttribute(pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &ws_bytes, sizeof(ws_bytes)) != CUBLAS_STATUS_SUCCESS) {
+            cublasLtMatrixLayoutCreate(&layC, CUDA_R_32F, (uint64_t) N, (uint64_t) T, N) != CUBLAS_STATUS_SUCCESS) {
             cleanup();
             return false;
         }
 
-        cublasLtMatmulHeuristicResult_t heur{};
-        int returned = 0;
-        if (cublasLtMatmulAlgoGetHeuristic(lt, desc, layA, layB, layC, layC, pref, 1, &heur, &returned) != CUBLAS_STATUS_SUCCESS ||
-            returned <= 0) {
-            cleanup();
-            return false;
+        if (ai == algos.end()) {
+            // The first product of this shape: ask the heuristic (with the scale pointers and layouts of the real
+            // product, as before) and keep its answer, a refusal included.
+            CachedAlgo ca{};
+            cublasLtMatmulHeuristicResult_t heur{};
+            int returned = 0;
+            if (cublasLtMatmulPreferenceCreate(&pref) == CUBLAS_STATUS_SUCCESS &&
+                cublasLtMatmulPreferenceSetAttribute(pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &ws_bytes, sizeof(ws_bytes)) == CUBLAS_STATUS_SUCCESS &&
+                cublasLtMatmulAlgoGetHeuristic(lt, desc, layA, layB, layC, layC, pref, 1, &heur, &returned) == CUBLAS_STATUS_SUCCESS &&
+                returned > 0) {
+                ca.ok = true;
+                ca.algo = heur.algo;
+            }
+            ai = algos.emplace(skey, ca).first;
+            if (!ca.ok) {
+                cleanup();
+                return false;
+            }
         }
 
         const float alpha = 1.0f;
         const cublasStatus_t st = cublasLtMatmul(lt, desc, &alpha, cw->fp8, layA, x_fp8, layB, &beta, Y, layC, Y, layC,
-                                                 &heur.algo, ws, ws_bytes, stream);
+                                                 &ai->second.algo, ws, ws_bytes, stream);
         cleanup();
         if (st != CUBLAS_STATUS_SUCCESS) return false;
         if (!logged) {
