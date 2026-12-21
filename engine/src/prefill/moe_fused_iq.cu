@@ -2929,6 +2929,7 @@ struct DevInfo {
     bool kqd = false;   // with kq: the Q5_K / Q6_K down kernels are set up too (kKqDownGeo only: Qwen4's UD-Q4_K_XL, STRATA_PF_FUSED_KQD)
     int occ_kqd5 = 1, occ_kqd6 = 1;   // their blocks per multiprocessor (the Q5_K and the Q6_K down's own)
     int occ_iq_down = 0;  // minimum occupancy of both tile sizes across the signed IQ downs
+    int occ_iq1m_gu = 0;  // sm_89 q4_lite: IQ1_M gate/up fused prefill (GSQ-RCO Layer 1 -> 40/40 fused)
     bool kqd4 = false;  // the Q4_K down kernel is set up too (UD-IQ4_XS: an IQ4_XS gate/up with a Q4_K down; kKqDownGeo, STRATA_PF_FUSED_KQD)
     int occ_kqd4 = 1;
     bool q8d = false;   // sm_80+ with STRATA_PF_FUSED_Q8D=1: the same Q8_0 down kernels behind an i-quant gate/up (opt-in, phase 4; their occupancy is occ_kq8)
@@ -3262,6 +3263,8 @@ const DevInfo& dev_info() {
         if (d.ok && setup_one<T_IQ2_XXS, false>(iq_occ) && setup_one<T_IQ2_XS, false>(iq_occ) &&
             setup_one<T_IQ2_S, false>(iq_occ) && setup_one<T_IQ3_XXS, false>(iq_occ) && setup_one<T_IQ3_S, false>(iq_occ))
             d.occ_iq_down = iq_occ;
+        if (int o1m = 1 << 20; d.ok && setup_one<T_IQ1_M, true>(o1m))
+            d.occ_iq1m_gu = o1m;
     }
     // STRATA_PF_FUSED_Q50=1 (opt-in on CUDA, off by default): the Q5_0 down projections (UD-IQ4_XS v31: 33 of 48 layers, which have
     // no MMQ tile here and otherwise take the dequantize + FP16 GEMM path) on native_kernel - the decode is the HIP kernels'
@@ -3507,6 +3510,7 @@ bool kqp_strix_h11p_wanted() {
 bool gu_covered(int t) {
     return t == T_IQ2_XXS || t == T_IQ2_XS || t == T_IQ2_S || t == T_IQ3_XXS || t == T_IQ3_S || t == T_IQ4_XS
 #if !defined(__HIPCC__)
+           || (t == T_IQ1_M && dev_info().occ_iq1m_gu > 0)          // q4_lite: IQ1_M gate/up (GSQ-RCO Layer 1 -> 40/40 fused)
            || (t == T_Q2_0 && (dev_info().t75 || dev_info().q2n))   // Q2_0 gate/up: the Turing opt-in, or STRATA_PF_FUSED_Q2N=1 on sm_80+
            || ((t == T_Q4_K || t == T_Q5_K) && dev_info().kq)       // STRATA_PF_FUSED_KQ=1 and its kernels set up
            || (t == T_Q8_0 && dev_info().q8gu)                      // STRATA_PF_FUSED_Q8GU=1 and its kernels set up
@@ -4439,6 +4443,8 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
                        (!iq_down_format(g.d_type) || strata::prefill::fused_tile::default_gate_format(g.gu_type)
 #if defined(__HIPCC__)
                         || (d.w12 && r9700_fused_moe_on()) || (d.w12 && kqp_r9700_pf_on()) || (d.g1151 && kqp_strix_pf_on())
+#else
+                        || (g.gu_type == T_IQ1_M && d.occ_iq1m_gu > 0)
 #endif
                        );
 #if defined(STRATA_HIP_GFX1150) && !defined(STRATA_FUSED_GEO_N_EMBD)
@@ -4898,6 +4904,13 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
         case T_IQ2_S: launch<T_IQ2_S, true>(ww, g_gu, b, g, tb, xa, src, ha, nullptr, s); break;
         case T_IQ3_XXS: launch<T_IQ3_XXS, true>(ww, g_gu, b, g, tb, xa, src, ha, nullptr, s); break;
         case T_IQ3_S: launch<T_IQ3_S, true>(ww, g_gu, b, g, tb, xa, src, ha, nullptr, s); break;
+        case T_IQ1_M:
+#if !defined(__HIPCC__)
+            launch<T_IQ1_M, true>(ww, (unsigned) std::min<int64_t>(tiles * (GU_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_iq1m_gu), b, g, tb, xa, src, ha, nullptr, s);
+#else
+            launch<T_IQ1_M, true>(ww, g_gu, b, g, tb, xa, src, ha, nullptr, s);
+#endif
+            break;
         case T_Q2_0: launch<T_Q2_0, true>(ww, g_gu, b, g, tb, xa, src, ha, nullptr, s); break;
 #if !defined(__HIPCC__)   // (STRATA_PF_FUSED_Q8GU=1, gu_covered checked d.q8gu above; a HIP build returns above and has no such instance)
         case T_Q8_0:

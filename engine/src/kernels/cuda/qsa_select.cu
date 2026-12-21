@@ -17,6 +17,7 @@
 #include "strata/core/r9700_q4_pf.hpp"
 #ifdef STRATA_RTX30_CUDA
 #include "strata/core/rtx30_q4.hpp"
+#include "strata/core/rtx40_q4.hpp"
 #include "strata/prefill/rtx30_pf_exp.hpp"
 #endif  // STRATA_RTX30_CUDA
 
@@ -4203,7 +4204,11 @@ bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_
         const char* v = std::getenv("STRATA_SELECT_TC_V2");
         return (v == nullptr || v[0] == '\0') ? -1 : (v[0] != '0' ? 1 : 0);
     }();
+#ifdef STRATA_RTX30_CUDA
+    const bool tc_v2_on = tc_v2_env >= 0 ? (tc_v2_env != 0) : (strata::nv8211_device(dev) || strata::core::rtx40_q4_active(dev));
+#else
     const bool tc_v2_on = tc_v2_env >= 0 ? (tc_v2_env != 0) : strata::nv8211_device(dev);
+#endif
     static const int f16_env = [] {
         const char* v = std::getenv("STRATA_SELECT_F16");
         if (v == nullptr || v[0] == '\0') return -1;
@@ -4212,7 +4217,8 @@ bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_
     // REVIEW-NV B2b: the Ozaki 3xFP16 scorer (=3) rounds differently from the TF32 scorers (and turns |q| or |k| >= 65520 into NaN in the
     // ordering), so it is opt-in on every card, as =1 / =2 are: STRATA_SELECT_F16=3.  Unset: 0.
 #ifdef STRATA_RTX30_CUDA
-    const int f16_sel = (f16_env >= 0) ? f16_env : (strata::prefill::rtx30_q4_pf_exp(dev) ? 1 : 0);
+    const int f16_sel = (f16_env >= 0) ? f16_env
+        : ((strata::prefill::rtx30_q4_pf_exp(dev) || (strata::core::rtx40_q4_fast(dev) && strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_SELECT_F16", true))) ? 1 : 0);
 #else  // not STRATA_RTX30_CUDA: the base text
     const int f16_sel = (f16_env >= 0) ? f16_env : 0;
 #endif  // STRATA_RTX30_CUDA

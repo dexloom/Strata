@@ -10,6 +10,7 @@
 #include "strata/core/r9700_q4_pf.hpp"
 #ifdef STRATA_RTX30_CUDA
 #include "strata/core/rtx30_q4.hpp"
+#include "strata/core/rtx40_q4.hpp"
 #include "strata/prefill/rtx30_pf_exp.hpp"
 #endif  // STRATA_RTX30_CUDA
 #include <cstdlib>
@@ -6188,7 +6189,7 @@ bool qsa_prompt_attn_batch_gated(const float* q, const QsaAttnPools& pools, cons
             pools.k_q4 == nullptr && pools.v_q4 == nullptr && !qsa_pools_fp8(pools)) {
 #ifdef STRATA_RTX30_CUDA
             static const int p2_env = [] { const char* v = std::getenv("STRATA_PROMPT_ATTN_P2"); return (v && v[0]) ? std::atoi(v) : -1; }();
-            const int p2_mode = p2_env >= 0 ? p2_env : (strata::prefill::rtx30_q4_pf_exp() ? 3 : 0);
+            const int p2_mode = p2_env >= 0 ? p2_env : ((strata::prefill::rtx30_q4_pf_exp() || strata::core::rtx40_q4_feature_fast("STRATA_RTX40_Q4_PF_ATTN_V4", true)) ? 3 : 0);
 #else  // not STRATA_RTX30_CUDA: the base text
             static const int p2_mode = [] { const char* v = std::getenv("STRATA_PROMPT_ATTN_P2"); return v ? std::atoi(v) : 0; }();
 #endif  // STRATA_RTX30_CUDA
@@ -6327,7 +6328,7 @@ bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int3
         if (!turing && (g_pa_imma == 1 || (g_pa_imma == 2 && strata::prompt_attn_imma_default(false, 80, strata::qwen_defaults_026())))) {
 #ifdef STRATA_RTX30_CUDA
             static const int p2_env = [] { const char* v = std::getenv("STRATA_PROMPT_ATTN_P2"); return (v && v[0]) ? std::atoi(v) : -1; }();
-            const int p2_mode = p2_env >= 0 ? p2_env : (strata::prefill::rtx30_q4_pf_exp() ? 3 : 0);
+            const int p2_mode = p2_env >= 0 ? p2_env : ((strata::prefill::rtx30_q4_pf_exp() || strata::core::rtx40_q4_feature_fast("STRATA_RTX40_Q4_PF_ATTN_V4", true)) ? 3 : 0);
 #else  // not STRATA_RTX30_CUDA: the base text
             static const int p2_mode = [] { const char* v = std::getenv("STRATA_PROMPT_ATTN_P2"); return v ? std::atoi(v) : 0; }();
 #endif  // STRATA_RTX30_CUDA

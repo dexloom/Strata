@@ -631,9 +631,9 @@ uint64_t PleTable::table_bytes() const { return impl_->n_rows * (uint64_t) impl_
 const uint8_t* PleTable::raw_data() const { return impl_->data; }
 int PleTable::raw_format_code() const {
     if (impl_->data == nullptr || impl_->fmt == nullptr) return 0;
-    if (impl_->fmt->fmt == PleFormat::IQ4_NL) return 1;
-    if (impl_->fmt->fmt == PleFormat::Q8_0) return 2;
-    if (impl_->fmt->fmt == PleFormat::BF16) return 3;
+    if (impl_->fmt->id == PleFormat::IQ4_NL) return 1;
+    if (impl_->fmt->id == PleFormat::Q8_0) return 2;
+    if (impl_->fmt->id == PleFormat::BF16) return 3;
     return 0;
 }
 void PleTable::drop_host_pages() {

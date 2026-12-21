@@ -84,13 +84,15 @@ inline Rtx40Request rtx40_q4_resolve(const char* q, const char* ex, const char* 
 }
 
 inline Rtx40Request rtx40_q4_request() {
+    const char* d = std::getenv("STRATA_DEFAULTS");
+    const bool defaults026 = (d != nullptr && d[0] == '0' && d[1] == '2' && d[2] == '6' && d[3] == '\0');
     return rtx40_q4_resolve(
         std::getenv("STRATA_RTX40_Q4"),
         std::getenv("STRATA_RTX40_Q4_EXACT"),
         std::getenv("STRATA_EXACT"),
         std::getenv("STRATA_SM89_PERF"),
         strata::core::q4_opt_enabled(),
-        strata::qwen_defaults_026());
+        defaults026);
 }
 
 inline bool rtx40_q4_env_enabled() {

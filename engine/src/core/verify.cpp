@@ -319,7 +319,8 @@ inline bool g_qfuse_hc() {
         return std::atoi(v) != 0 ? 1 : 0;
     }();
     if (env >= 0) return env != 0;
-    return strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_GRAPH_PRIO", true);
+    return strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_GRAPH_PRIO", true) ||
+           strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_GRAPH_PRIO", true);
 #else  // not STRATA_RTX30_CUDA: the base text
     static const bool on = [] { const char* v = std::getenv("STRATA_GRAPH_PRIO"); return v != nullptr && std::atoi(v) != 0; }();
     return on;
@@ -1783,7 +1784,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             if (all_ok) {
                 strata::dispatch::note("init: all-resident graph selected (every expert of this stage is in VRAM)");
                 if (head_ != nullptr && head_->bitplane() == nullptr &&
-                    strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_VHEAD", true)) {
+                    (strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_VHEAD", true) ||
+                     strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_VHEAD", false))) {
                     (void) head_->ensure_bitplane(2048ull << 20);
                 }
             }
@@ -2358,7 +2360,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #ifdef STRATA_RTX30_CUDA
             const bool ple_post_env = (ple_post_env_tri >= 0)
                 ? (ple_post_env_tri != 0)
-                : strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_DF_PLE", true);
+                : (strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_DF_PLE", true) ||
+                   strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_DF_PLE", true));
 #endif  // STRATA_RTX30_CUDA
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
             const bool ple_post = (ple_batch_kv || (batched && (ple_native_postops_enabled() || tree_rec_))) &&
@@ -8724,7 +8727,7 @@ bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string
     strata::dispatch::Stats::get().graph_launch(T, ar_on() ? 0 : 1);
     if (peer_autonomous_ && fl_ple_) {
         if (strata::kernels::ple_vram_ready() && h_ple_rows_ != nullptr) {
-            std::memcpy(h_ple_rows_, pl_ple_rows_.data(), (size_t) T * PLE_N_HEADS * sizeof(uint32_t));
+            std::memcpy(h_ple_rows_, pl_ple_rows_.data(), (size_t) T * strata::kernels::PLE_N_HEADS * sizeof(uint32_t));
         } else if (!ss.ple.table->gather_batch(pl_ple_rows_.data(), (size_t) T, h_ple_, err)) return false;
         std::atomic_thread_fence(std::memory_order_seq_cst);
         strata_store_fence();
@@ -8773,7 +8776,7 @@ int Verifier::service(PoolMultiFn pool, void* user, std::string& err) {
         if (!fl_ple_) return true;
         const Clock::time_point tp = Clock::now();
         if (strata::kernels::ple_vram_ready() && h_ple_rows_ != nullptr) {
-            std::memcpy(h_ple_rows_, pl_ple_rows_.data(), (size_t) T * PLE_N_HEADS * sizeof(uint32_t));
+            std::memcpy(h_ple_rows_, pl_ple_rows_.data(), (size_t) T * strata::kernels::PLE_N_HEADS * sizeof(uint32_t));
         } else if (!ss.ple.table->gather_batch(pl_ple_rows_.data(), (size_t) T, h_ple_, err)) return false;
         std::atomic_thread_fence(std::memory_order_seq_cst);
         strata_store_fence();
