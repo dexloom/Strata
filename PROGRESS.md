@@ -11,7 +11,7 @@ Last update: 2026-12-21.
 |---|---|---|
 | PR #1 | Merged to `main` on 2026-12-21 (`d9451fc`) | The `STRATA_RTX40_Q4` path: kernel unlocks, VRAM PLE table, FP8 prompt GEMM, L2 pinning, GSQ-RCO coverage. |
 | Review of PR #1 | Done | Twelve findings from reading the code; all card items now measured on an RTX 4090 48 GB. |
-| PR #2 | Open, verified on RTX 4090 48 GB | FP8 per-call overhead fixes, scoped 128-SM K-quant tile rule, plus evidence-based default fixes (`STRATA_MOE_SH9` off and `STRATA_RTX40_Q4_L2_PERSIST` opt-in on `sm_89`). |
+| PR #2 | Merged to `main` on 2026-12-21 (`d197ed6ec`) | FP8 per-call overhead fixes, scoped 128-SM K-quant tile rule, plus evidence-based default fixes (`STRATA_MOE_SH9` off and `STRATA_RTX40_Q4_L2_PERSIST` opt-in on `sm_89`). |
 | Card measurements | Done (20-arm single-binary ablation) | Measured on RTX 4090 48 GB (CUDA 13.0, `sm_89`, `q4_lite`, Release) across `GSQ-RCO-IQ3_XXS` (13 arms) and `UD-Q4_K_XL` (7 arms). |
 
 ## What PR #2 changes
