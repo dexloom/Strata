@@ -8630,7 +8630,8 @@ static bool sh9_dev_cc_ok() {
 static bool iq3_sh9_env() {
     const char* v = std::getenv("STRATA_IQ3_SH9");
     if (v != nullptr && v[0] != '\0') return std::atoi(v) != 0;
-    if (strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_IQ3_SH9", true)) return true;
+    // RTX 4090 48 GB ablation (dexloom/Strata#2): SH9 hurts UD-Q4_K_XL decode by ~7% and is neutral on GSQ-RCO; opt-in.
+    if (strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_IQ3_SH9", false)) return true;
 #ifdef STRATA_RTX30_CUDA
     return strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_IQ3_SH9", true);
 #else  // not STRATA_RTX30_CUDA: the base text
@@ -8670,7 +8671,7 @@ static bool native_expert_sh9_base_enabled(int env_tri) {
 }
 static bool kqp_sh9_active() {
     if (native_expert_sh9_env_tri() == 0) return false;
-    if (strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_SH9", true) && iq3_sh9_nt512_ok(true)) return true;
+    if (strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_SH9", false) && iq3_sh9_nt512_ok(true)) return true;
     return strata::core::kqp_cuda_active() && kqp_sm120_dev() && gu_nt512();
 }
 #endif

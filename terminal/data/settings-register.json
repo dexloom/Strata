@@ -81135,9 +81135,9 @@
    "since": null,
    "last_commit": "d15039da00",
    "last_date": "2026-12-21",
-   "status": "default",
+   "status": "opt-in",
    "owner": "rtx40",
-   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; an L2 access-policy window on the verify stream over the first STRATA_RTX40_Q4_L2_PERSIST_MIB of the verify arena; =0 turns this part off. Unconfirmed that captured graph nodes carry the stream's window. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "note": "part of the RTX 40 (sm_89) path: opt-in (=1 enables) when STRATA_RTX40_Q4 is active on a discrete sm_89 card; sets an L2 access-policy window on the verify stream over the first STRATA_RTX40_Q4_L2_PERSIST_MIB of the verify arena. RTX 4090 48 GB single-binary ablation (dexloom/Strata#2) measured 0.0% effect on GSQ-RCO-IQ3_XXS and -0.4% drag on UD-Q4_K_XL, so it is off by default.",
    "retire_after": "",
    "retired_in": ""
   },
