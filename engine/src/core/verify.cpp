@@ -1707,10 +1707,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         return false;
     }
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_SYCL)
-    // Ada Lovelace (sm_89) 72 MiB L2 persistence: pin the hot verify activation arena inside L2 so inter-kernel
-    // activation traffic (quantize_q8_1 -> MMVQ -> SwiGLU -> down -> norm) stays at ~5 TB/s L2 instead of GDDR6X.
+    // Ada Lovelace (sm_89) 72 MiB L2 persistence (opt-in): RTX 4090 48 GB ablation (dexloom/Strata#2) measured 0.0%
+    // on GSQ-RCO and -0.4% on UD-Q4_K_XL when set on the stream before CUDA graph capture; keep opt-in via =1.
     if (strata::core::rtx40_q4_active(device_) &&
-        strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_L2_PERSIST", true)) {
+        strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_L2_PERSIST", false)) {
         cudaDeviceProp l2p{};
         if (cudaGetDeviceProperties(&l2p, device_) == cudaSuccess &&
             l2p.persistingL2CacheMaxSize > 0 && l2p.accessPolicyMaxWindowSize > 0) {
@@ -1726,7 +1726,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                 attr.accessPolicyWindow.hitProp = cudaAccessPropertyPersisting;
                 attr.accessPolicyWindow.missProp = cudaAccessPropertyNormal;
                 if (cudaStreamSetAttribute(cs_, cudaStreamAttributeAccessPolicyWindow, &attr) == cudaSuccess) {
-                    std::fprintf(stderr, "strata verify: Ada sm_89 L2 persistence pinned %.1f MiB of verify arena (%.1f MiB L2 reserve; STRATA_RTX40_Q4_L2_PERSIST=0 off)\n",
+                    std::fprintf(stderr, "strata verify: Ada sm_89 L2 persistence pinned %.1f MiB of verify arena (%.1f MiB L2 reserve; opt-in STRATA_RTX40_Q4_L2_PERSIST=1)\n",
                                  (double) win_bytes / 1048576.0, (double) cap_bytes / 1048576.0);
                 } else {
                     (void) cudaGetLastError();

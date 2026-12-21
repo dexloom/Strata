@@ -640,6 +640,22 @@ int main() {
                 for (const Card& c : {a100, rtx4090, rtx5090, rtx5070, gb10}) CHECK(pick(c, n, 512, true, false, k).ww == pick(c, n, 512, true, false, 0).ww && pick(c, n, 512, true, false, k).why == pick(c, n, 512, true, false, 0).why);
             CHECK(pick(pro5000, n, 512, true, false, 1).ww == pick(pro5000, n, 512, true, false, 0).ww);   // the PRO 5000 and the Q5_1 down (43 layers): today's pick
         }
+        // Card::kq_ada (an RTX 40 card under STRATA_RTX40_Q4): the line reaches 100 to 144 SMs for that card only.  With the flag clear every card above keeps today's pick (the loops before this one);
+        // with it set the RTX 4090 (128 SMs) takes 128 rows from 5.8 rows an expert, 145 SMs and a launch under 5.8 rows an expert do not, and a card outside the sm_86 class or an sm_120 one is not touched
+        {
+            const Card ada4090{false, false, 128, true, false, true};
+            for (int k : {1, 2})
+                for (int T : {300, 1000, 2048, 4096, 8192, 20000, 32768}) {
+                    const int64_t n = (int64_t) T * 10;
+                    CHECK(pick(ada4090, n, 512, true, false, k).ww == 2 && pick(ada4090, n, 512, true, false, k).why == Why::kS86Kq);
+                    CHECK(pick(ada4090, n, 512, true, false, 0).ww == pick(rtx4090, n, 512, true, false, 0).ww && pick(ada4090, n, 512, true, false, 0).why == pick(rtx4090, n, 512, true, false, 0).why);   // kq == 0: the rule as it was
+                }
+            CHECK(pick(Card{false, false, 100, true, false, true}, 2970, 512, true, false, 1).why == Why::kS86Kq && pick(Card{false, false, 144, true, false, true}, 2970, 512, true, false, 1).why == Why::kS86Kq);
+            CHECK(pick(Card{false, false, 145, true, false, true}, 2970, 512, true, false, 1).why == Why::kBand && pick(Card{false, false, 145, true, false, true}, 2970, 512, true, false, 1).ww == 4);
+            CHECK(pick(Card{false, false, 128, true, false, true}, 2969, 512, true, false, 1).why == Why::kBand);
+            CHECK(pick(Card{false, false, 128, false, false, true}, 2970, 512, true, false, 1).why == pick(Card{false, false, 128, false}, 2970, 512, true, false, 1).why);   // not in the sm_86 class: the flag alone moves nothing
+            CHECK(pick(Card{true, false, 110, false, false, true}, 2970, 512, true, false, 2).why == pick(pro5000, 2970, 512, true, false, 2).why);   // sm_120: its own lines
+        }
         // the card's edges and the size's edge: 80 and 99 SMs in, 79 (not staged) and 100 out; 5.8 rows an expert = 2,969.6 rows
         CHECK(pick(Card{false, false, 80, true}, 2970, 512, true, false, 1).why == Why::kS86Kq && pick(Card{false, false, 99, true}, 2970, 512, true, false, 1).why == Why::kS86Kq);
         CHECK(pick(Card{false, false, 100, true}, 2970, 512, true, false, 1).why == Why::kBand && pick(Card{false, false, 100, true}, 2970, 512, true, false, 1).ww == 4);

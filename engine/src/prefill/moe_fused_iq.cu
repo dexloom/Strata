@@ -2914,6 +2914,7 @@ struct DevInfo {
     bool s121 = false;  // GB10 (sm_121, DGX Spark): 128-row tiles win from 65,536 routed rows a launch up (pick_ww)
     bool s86 = false;   // the sm_86 rule class, compute capability 8.0 / 8.6 / 8.9 (RTX A6000 / A40 / RTX 3090 class; A100 and RTX 40 since 11-12): the same default as s120 with 80+ SMs (STRATA_PF_FUSED_SM86=0 off)
     bool s120_mid_all = false;   // sm_120 with 150+ SMs takes the mid rule of the 100-149 SM cards (fused_tile::Card::mid_all; STRATA_PF_S120_MID_ALL)
+    bool kq_ada = false;         // an RTX 40 card under STRATA_RTX40_Q4: the K-quant tile line reaches 100-144 SMs (fused_tile::Card::kq_ada; STRATA_RTX40_Q4_KQ_TILE=0 off)
     int sms = 0, occ = 1;
     int occ_nt = 0;     // blocks per multiprocessor of the NT = 256 kernels (0: not set up)
     bool ws = false;    // STRATA_PF_FUSED_WS: the warp-specialized kernels are set up
@@ -3203,6 +3204,9 @@ const DevInfo& dev_info() {
         return v == nullptr || v[0] == '\0' ? (kKqDownGeo || strata::prefill::fused_tile::kS120MidAllDefault) : v[0] != '0';
     }();
     d.s120_mid_all = mid_all;
+    // STRATA_RTX40_Q4_KQ_TILE=0: an RTX 40 card under STRATA_RTX40_Q4 keeps the K-quant tile rule of the class (64 rows below 56 an expert).  Unset = the 128-row line of the 80-99 SM cards, as the card took it
+    // since STRATA_RTX40_Q4 came; before, the line was widened for every 100-144 SM card of the class (A100 included), which nothing measured.
+    d.kq_ada = strata::core::rtx40_q4_active(dev) && strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_KQ_TILE", true);
     major = strata::cc_major_of(major);   // STRATA_EMULATE_CC counts (tests)
     minor = strata::cc_minor_of(minor);
     cudaDeviceGetAttribute(&d.sms, cudaDevAttrMultiProcessorCount, dev);
@@ -3812,7 +3816,7 @@ int pick_ww(int64_t n, int n_expert, bool staged, bool wide, int kq) {
     // the rule itself (the card classes, the thresholds and the measurements behind them) is include/strata/prefill/fused_tile_rule.hpp, a pure function the unit test
     // tests/prefill/fused_tile_rule_test.cpp pins for every measured card class.  STRATA_PF_TILE_DEBUG=1 prints the choice of every launch of a class that has its own rule.
     const DevInfo& d = dev_info();
-    const strata::prefill::fused_tile::Pick pk = strata::prefill::fused_tile::pick({d.s120, d.s121, d.sms, d.s86, d.s120_mid_all}, n, n_expert, staged, wide, kq);
+    const strata::prefill::fused_tile::Pick pk = strata::prefill::fused_tile::pick({d.s120, d.s121, d.sms, d.s86, d.s120_mid_all, d.kq_ada}, n, n_expert, staged, wide, kq);
     using strata::prefill::fused_tile::Why;
     if (pk.why != Why::kBand) {
         static const bool dbg = [] { const char* v = std::getenv("STRATA_PF_TILE_DEBUG"); return v != nullptr && v[0] == '1'; }();

@@ -1453,6 +1453,18 @@ void Gemm::bf16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64
             return;
         }
     }
+    // STRATA_RTX40_Q4_FP8_TAIL=1 (opt-in; gemm_ada_fp8.cuh): a row count that is no multiple of 16 never reached the FP8 path below.
+    // The first T - T % 16 rows go through this function again (and so to that path), the 1..15 rows left take the FP16 path.
+    if ((ldx == 0 || ldx == K) && ldy == N && T >= 256 + 16 && (T & 15) != 0 && N >= 1024 && K >= 1024 && (N & 15) == 0 && (K & 15) == 0 &&
+        !mxfp8_nocache_ && strata::prefill::ada_fp8::tail_split()) {
+        int a89_dev = 0;
+        if (cudaGetDevice(&a89_dev) == cudaSuccess && strata::prefill::ada_fp8::enabled_for_device(a89_dev)) {
+            const int64_t t_al = T & ~(int64_t) 15;
+            bf16(X, W, Y, t_al, N, K, ldy, beta, ldx, x_f16);
+            bf16(X + t_al * K, W, Y + t_al * ldy, T - t_al, N, K, ldy, beta, ldx, x_f16);
+            return;
+        }
+    }
     if ((ldx == 0 || ldx == K) && T >= 256 && N >= 1024 && K >= 1024 && (T & 15) == 0 && (N & 15) == 0 && (K & 15) == 0) {
         int a89_dev = 0;
         if (cudaGetDevice(&a89_dev) == cudaSuccess && strata::prefill::ada_fp8::enabled_for_device(a89_dev)) {
@@ -1860,6 +1872,19 @@ void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float*
         if (dctx.used_scratch && dctx.side_free)
             (void) cudaEventRecord((cudaEvent_t) dctx.side_free, (cudaStream_t) stream_);
     }
+    // STRATA_RTX40_Q4_FP8_TAIL=1 (opt-in; gemm_ada_fp8.cuh): a row count that is no multiple of 16 never reached the FP8 path below.
+    // The first T - T % 16 rows go through this function again (and so to that path), the 1..15 rows left take the FP16 path.
+    if ((ldx == 0 || ldx == K) && (ldy == 0 || ldy == N) && T >= 256 + 16 && (T & 15) != 0 && N >= 1024 && K >= 1024 && (N & 15) == 0 &&
+        (K & 15) == 0 && !mxfp8_nocache_ && strata::prefill::ada_fp8::tail_split()) {
+        int a89_dev = 0;
+        if (cudaGetDevice(&a89_dev) == cudaSuccess && strata::prefill::ada_fp8::enabled_for_device(a89_dev)) {
+            const int64_t t_al = T & ~(int64_t) 15;
+            native(X, ggml_type, W_blocks, Y, t_al, N, K, ldy, beta, ldx, X_bf16);
+            native(X + t_al * K, ggml_type, W_blocks, Y + t_al * N, T - t_al, N, K, ldy, beta, ldx,
+                   X_bf16 != nullptr ? X_bf16 + t_al * K : nullptr);
+            return;
+        }
+    }
     if ((ldx == 0 || ldx == K) && T >= 256 && N >= 1024 && K >= 1024 && (T & 15) == 0 && (N & 15) == 0 && (K & 15) == 0) {
         int a89_dev = 0;
         if (cudaGetDevice(&a89_dev) == cudaSuccess && strata::prefill::ada_fp8::enabled_for_device(a89_dev)) {
@@ -1874,9 +1899,16 @@ void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float*
 #else
             const uint64_t ep = 0;
 #endif
-            if (fs->init(workspace_, ws_bytes_)) {
+            // A weight with no key, one an earlier call found no room for, or a shape cuBLASLt has no FP8 algorithm for: run_fp8 would
+            // return false, so leave before the dequantize below (the paths after this block dequantize for themselves).
+            if (fs->init(workspace_, ws_bytes_) && fs->shape_ok(T, N, K) &&
+                (fs->has_weight(w_key, ggml_type, N, K) || fs->may_cache(w_key))) {
                 bool ok = false;
-                if (ggml_type == 8 && (K & 31) == 0 && ((uintptr_t) W_blocks & 1u) == 0) {
+                if (fs->has_weight(w_key, ggml_type, N, K)) {
+                    // Held as FP8 already: neither the Q8_0 blocks nor an FP16 image are read, so nothing is dequantized.
+                    ok = fs->run_fp8(X, false, ep, w_key, ggml_type, nullptr, nullptr, false, Y, T, N, K, ldy, beta,
+                                     (cudaStream_t) stream_);
+                } else if (ggml_type == 8 && (K & 31) == 0 && ((uintptr_t) W_blocks & 1u) == 0) {
                     ok = fs->run_fp8(X, false, ep, w_key, ggml_type, W_blocks, nullptr, false, Y, T, N, K, ldy, beta,
                                      (cudaStream_t) stream_);
                 } else if (N * K <= scratch_elems_) {

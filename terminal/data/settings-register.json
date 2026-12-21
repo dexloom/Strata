@@ -60305,6 +60305,39 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_PLE_VRAM",
+   "backends": [
+    "cuda"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 12941,
+     "backend": "cuda",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "d15039da00",
+   "last_date": "2026-12-21",
+   "status": "opt-in",
+   "owner": "core",
+   "note": "The PLE table held in VRAM and gathered on the GPU (as --ple-io vram): =1 asks for it (2.5 GiB must stay free), =0 forbids it. Unset: taken automatically on an sm_89 card of 32+ GiB under STRATA_RTX40_Q4 when 6 GiB stay free.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_POISON_SCRATCH",
    "backends": [
     "cuda-hip"
@@ -70021,6 +70054,39 @@
    "status": "opt-in",
    "owner": "kernels/cuda",
    "note": "[auto] documented for users (docs/NVIDIA_V100.md:65), 1 more",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_Q8_HOIST",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/native_mmvq.cu",
+     "line": 1821,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "345c4f3821",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "345c4f3821",
+   "last_date": "2026-12-21",
+   "status": "opt-in",
+   "owner": "kernels/cuda",
+   "note": "Hoisted multi-row Q8_0 MMVQ kernel for 3-8 columns (bitwise equal to native_mmvq_multi_kernel by its source comment): =1 forces it on sm_80+, =0 turns it off. Unset: on for an sm_89 card under STRATA_RTX40_Q4 (STRATA_RTX40_Q4_Q8_HOIST), off elsewhere.",
    "retire_after": "",
    "retired_in": ""
   },
@@ -80736,6 +80802,540 @@
    "status": "default",
    "owner": "rtx30",
    "note": "part of the RTX 30 (sm_86) path: read only when STRATA_RTX30_Q4 or STRATA_RTX30_Q4_EXACT is active on a discrete sm_86 card; run the cuBLAS warm-up before the expert arena is pinned (warm-up 9.5-10 s -> 0.2 s on a 3090); on with EXACT; =0 turns this part off.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/include/strata/core/rtx40_q4.hpp",
+     "line": 92,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "89d3dd25f8",
+   "last_date": "2026-12-21",
+   "status": "rollback",
+   "owner": "rtx40",
+   "note": "The RTX 40 (sm_89) Qwen4-35B-A3B path (engine/include/strata/core/rtx40_q4.hpp:75): on by default in a q4_lite CUDA build on a discrete compute capability 8.9 card (24+ SMs, 7+ GiB), fast mode; =0 is the stock path. Evidence: the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB, against engine 0.1.79, not a same-binary comparison). No ABBA run and no Golden-36 KLD run yet.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_DF2_GEMM",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/dflash2.cu",
+     "line": 3350,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    },
+    {
+     "file": "engine/src/kernels/cuda/dflash2.cu",
+     "line": 3378,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "d15039da00",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; the DFlash2 Q4_0 / Q8_0 GEMM variant schedule of the sm_120 cards (the RTX 5090's winners, not measured on an RTX 4090); =0 turns this part off. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_EXACT",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/include/strata/core/rtx40_q4.hpp",
+     "line": 93,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "345c4f3821",
+   "last_date": "2026-12-21",
+   "status": "opt-in",
+   "owner": "rtx40",
+   "note": "EXACT mode of the RTX 40 (sm_89) path: only its bit-exact parts (the FP8 prompt GEMM, the HC Q4 kernels, the FP16 select scorer and the other fast-mode parts are off). =1 asks for it; STRATA_EXACT=1 does the same.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_FP8",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/prefill/gemm_ada_fp8.cuh",
+     "line": 40,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "d15039da00",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; the cuBLASLt FP8 (E4M3) dense prompt GEMM (src/prefill/gemm_ada_fp8.cuh), fast mode only, lossy; =0 turns this part off (the FP16 path). Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_FP8_MIN_T",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/prefill/gemm_ada_fp8.cuh",
+     "line": 57,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "256",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "d15039da00",
+   "last_date": "2026-12-21",
+   "status": "research",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; smallest row count the FP8 prompt GEMM takes (default 256, floor 64); tuning knob.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_FP8_TAIL",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/prefill/gemm_ada_fp8.cuh",
+     "line": 49,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "89d3dd25f8",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "89d3dd25f8",
+   "last_date": "2026-12-21",
+   "status": "opt-in",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; =1 splits a prompt product whose row count is no multiple of 16 into an FP8 body and a 1..15 row FP16 tail, so prompts of any length reach the FP8 prompt GEMM. Off unless set: not built or run on a card yet, and it widens a lossy path (needs a KLD run).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_GDN_BV8",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/verify_kernels.cu",
+     "line": 2610,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "345c4f3821",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "345c4f3821",
+   "last_date": "2026-12-21",
+   "status": "opt-in",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; GDN batched-v8 verify variant; off unless set to 1.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_GDN_PIPE",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/verify_kernels.cu",
+     "line": 2516,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "345c4f3821",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "345c4f3821",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; GDN pipelined-recurrence width 14 for verify windows (bitwise equal on sm_86 by the RTX 30 path's note); =0 turns this part off. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_KQ_TILE",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/prefill/moe_fused_iq.cu",
+     "line": 3209,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "89d3dd25f8",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "89d3dd25f8",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; the K-quant 128-row fused tile line of the 80-99 SM cards reaches 100-144 SMs for this card (fused_tile::Card::kq_ada); =0 keeps the class rule. No one-layer MMQ / fused table exists for a card of this size. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_L2_PERSIST",
+   "backends": [
+    "cuda"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/verify.cpp",
+     "line": 1713,
+     "backend": "cuda",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "d15039da00",
+   "last_date": "2026-12-21",
+   "status": "opt-in",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: opt-in (=1 enables) when STRATA_RTX40_Q4 is active on a discrete sm_89 card; sets an L2 access-policy window on the verify stream over the first STRATA_RTX40_Q4_L2_PERSIST_MIB of the verify arena. RTX 4090 48 GB single-binary ablation (dexloom/Strata#2) measured 0.0% effect on GSQ-RCO-IQ3_XXS and -0.4% drag on UD-Q4_K_XL, so it is off by default.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_L2_PERSIST_MIB",
+   "backends": [
+    "cuda"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/verify.cpp",
+     "line": 1717,
+     "backend": "cuda",
+     "fn": "rtx40_q4_env_int"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "d15039da00",
+   "last_date": "2026-12-21",
+   "status": "research",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; size in MiB of the L2 window of STRATA_RTX40_Q4_L2_PERSIST (default 36, capped by the device's persisting L2 limit); tuning knob.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_MMVQ_IL58",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/native_mmvq.cu",
+     "line": 5712,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "345c4f3821",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "345c4f3821",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; an 80+ SM card takes the interleaved MMVQ row tables under code 891: the RTX 4070 / 4080 tables for 1-4 columns and the sm_120 table for 5-8 (none measured on an RTX 4090); =0 turns this part off. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_MMVQ_PF",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/native_mmvq.cu",
+     "line": 5768,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "345c4f3821",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "345c4f3821",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; the Q6_K pf3 MMVQ prefetch variant from the sm_86 table; =0 turns this part off. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_PF_W16_CACHE",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/prefill/gemm.cu",
+     "line": 2089,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "d15039da00",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "d15039da00",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; the bit-exact FP16 dense weight cache of the prompt path (6 GiB budget, 4 GiB kept free); =0 turns this part off. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_Q8_HOIST",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/native_mmvq.cu",
+     "line": 1829,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "345c4f3821",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "345c4f3821",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; the hoisted multi-row Q8_0 MMVQ kernel (STRATA_Q8_HOIST) on by default here; =0 turns this part off. Its row thresholds come from an RTX 3090. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_RTX40_Q4_SELECT_F16",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/qsa_select.cu",
+     "line": 4221,
+     "backend": "cuda-hip",
+     "fn": "rtx40_q4_env_sub"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "345c4f3821",
+   "first_date": "2026-12-21",
+   "since": null,
+   "last_commit": "345c4f3821",
+   "last_date": "2026-12-21",
+   "status": "default",
+   "owner": "rtx40",
+   "note": "part of the RTX 40 (sm_89) path: read only when STRATA_RTX40_Q4 is active on a discrete sm_89 card; the FP16 QSA select scorer (STRATA_SELECT_F16=1), fast mode only, lossy; =0 turns this part off. Not measured on its own: the only numbers are the end-to-end rows of dexloom/Strata#1 (RTX 4090 48 GB).",
    "retire_after": "",
    "retired_in": ""
   },
