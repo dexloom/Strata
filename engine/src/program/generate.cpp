@@ -12945,7 +12945,7 @@ int main(int argc, char** argv) {
         if (pv_ask || pv_auto) {
             size_t fb = 0, tb = 0;
             const uint64_t need = ple_table.table_bytes();
-            constexpr uint64_t kPleVramHeadroom = 6ull << 30;
+            const uint64_t kPleVramHeadroom = pv_ask ? (2560ull << 20) : (6ull << 30);
             if (cudaMemGetInfo(&fb, &tb) == cudaSuccess && fb >= need + kPleVramHeadroom) {
                 const auto tv0 = Clock::now();
                 std::string verr;
