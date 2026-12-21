@@ -247,6 +247,12 @@ public:
     /// Bytes of the whole table (rows x row bytes) while open; 0 when closed.  The residency policy in
     /// generate.cpp sizes the table with this before it decides to keep it in RAM.
     uint64_t table_bytes() const;
+    /// Direct pointer to the mapped raw table bytes (nullptr in Direct mode or when closed).
+    const uint8_t* raw_data() const;
+    /// Compact format code for GPU VRAM gather: 1 = IQ4_NL, 2 = Q8_0, 3 = BF16, 0 = other.
+    int raw_format_code() const;
+    /// Unlocks (if locked) and advises the OS to drop host pages (MADV_DONTNEED) after uploading to GPU VRAM.
+    void drop_host_pages();
     /// "IQ4_NL" or "F8_E4M3" (a GGUF from tools/ple_fp8_pack.py: type I8, strata.ple.format = f8_e4m3).
     const char* format() const;
 

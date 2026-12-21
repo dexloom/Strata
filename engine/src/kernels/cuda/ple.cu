@@ -446,4 +446,118 @@ void ple_bf16_dequant(const uint8_t* raw, int64_t rows, float* out, void* stream
     ple_bf16_dequant_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(raw, n, out);
 }
 
+namespace {
+uint8_t* g_ple_vram_ptr = nullptr;
+uint64_t g_ple_vram_rows = 0;
+uint64_t g_ple_vram_rb = 0;
+int g_ple_vram_fmt = 0;
+int g_ple_vram_dev = -1;
+
+// Bit-exact VRAM gather + dequant directly from the GPU-resident PLE table (zero PCIe row copy, zero CPU gather).
+template <int FMT>
+__global__ void ple_vram_gather_dequant_kernel(const uint8_t* __restrict__ table, uint64_t table_rows,
+                                               uint64_t row_bytes, const uint32_t* __restrict__ row_ids,
+                                               int64_t n, float* __restrict__ out) {
+    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const int64_t r = i / PLE_HEAD_DIM;
+    const uint32_t rid = row_ids[r];
+    if ((uint64_t) rid >= table_rows) {
+        out[i] = 0.0f;
+        return;
+    }
+    const int e = (int) (i - r * PLE_HEAD_DIM);
+    const uint8_t* row_ptr = table + (uint64_t) rid * row_bytes;
+    if constexpr (FMT == 1) {
+        const int b = e >> 5, j = e & 31;
+        const uint8_t* blk = row_ptr + b * 18;
+        const float d = __half2float(__ushort_as_half((unsigned short) (blk[0] | (blk[1] << 8))));
+        const uint8_t q = blk[2 + (j & 15)];
+        out[i] = d * (float) kPleIq4Nl[j < 16 ? (q & 15) : (q >> 4)];
+    } else if constexpr (FMT == 2) {
+        const int b = e >> 5, j = e & 31;
+        const uint8_t* blk = row_ptr + b * 34;
+        const float d = __half2float(__ushort_as_half((unsigned short) (blk[0] | (blk[1] << 8))));
+        out[i] = (float) (int8_t) blk[2 + j] * d;
+    } else {
+        const uint8_t* p = row_ptr + e * 2;
+        const unsigned int bits = ((unsigned int) p[0] | ((unsigned int) p[1] << 8)) << 16;
+        out[i] = __uint_as_float(bits);
+    }
+}
+}  // namespace
+
+bool ple_vram_upload(const uint8_t* host_table, uint64_t table_rows, int fmt_code, uint64_t row_bytes, std::string& err) {
+    ple_vram_free();
+    if (host_table == nullptr || table_rows == 0 || row_bytes == 0 || fmt_code < 1 || fmt_code > 3) {
+        err = "ple_vram_upload: unsupported table or format";
+        return false;
+    }
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) {
+        err = std::string("ple_vram_upload: cudaGetDevice: ") + cudaGetErrorString(cudaGetLastError());
+        return false;
+    }
+    const uint64_t total = table_rows * row_bytes;
+    uint8_t* dptr = nullptr;
+    if (cudaMalloc((void**) &dptr, (size_t) total) != cudaSuccess) {
+        err = std::string("ple_vram_upload: cudaMalloc failed: ") + cudaGetErrorString(cudaGetLastError());
+        return false;
+    }
+    constexpr uint64_t kChunk = 64ull << 20;
+    for (uint64_t off = 0; off < total; off += kChunk) {
+        const size_t n = (size_t) (total - off < kChunk ? total - off : kChunk);
+        if (cudaMemcpy(dptr + off, host_table + off, n, cudaMemcpyHostToDevice) != cudaSuccess) {
+            err = std::string("ple_vram_upload: cudaMemcpy failed: ") + cudaGetErrorString(cudaGetLastError());
+            (void) cudaFree(dptr);
+            return false;
+        }
+    }
+    g_ple_vram_ptr = dptr;
+    g_ple_vram_rows = table_rows;
+    g_ple_vram_rb = row_bytes;
+    g_ple_vram_fmt = fmt_code;
+    g_ple_vram_dev = dev;
+    return true;
+}
+
+void ple_vram_free() {
+    if (g_ple_vram_ptr != nullptr) {
+        (void) cudaFree(g_ple_vram_ptr);
+        g_ple_vram_ptr = nullptr;
+    }
+    g_ple_vram_rows = 0;
+    g_ple_vram_rb = 0;
+    g_ple_vram_fmt = 0;
+    g_ple_vram_dev = -1;
+}
+
+bool ple_vram_ready() {
+    if (g_ple_vram_ptr == nullptr || g_ple_vram_fmt < 1 || g_ple_vram_fmt > 3) return false;
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    return dev == g_ple_vram_dev;
+}
+
+uint64_t ple_vram_bytes() {
+    return g_ple_vram_ptr != nullptr ? g_ple_vram_rows * g_ple_vram_rb : 0ULL;
+}
+
+void ple_vram_gather_dequant(const uint32_t* d_rows, int64_t rows, float* out, void* stream) {
+    if (g_ple_vram_ptr == nullptr || rows <= 0 || d_rows == nullptr || out == nullptr) return;
+    const int64_t n = rows * PLE_HEAD_DIM;
+    const unsigned grid = (unsigned) ((n + 255) / 256);
+    cudaStream_t s = (cudaStream_t) stream;
+    if (g_ple_vram_fmt == 1) {
+        ple_vram_gather_dequant_kernel<1><<<grid, 256, 0, s>>>(g_ple_vram_ptr, g_ple_vram_rows, g_ple_vram_rb, d_rows, n, out);
+    } else if (g_ple_vram_fmt == 2) {
+        ple_vram_gather_dequant_kernel<2><<<grid, 256, 0, s>>>(g_ple_vram_ptr, g_ple_vram_rows, g_ple_vram_rb, d_rows, n, out);
+    } else if (g_ple_vram_fmt == 3) {
+        ple_vram_gather_dequant_kernel<3><<<grid, 256, 0, s>>>(g_ple_vram_ptr, g_ple_vram_rows, g_ple_vram_rb, d_rows, n, out);
+    }
+}
+
 }  // namespace strata::kernels

@@ -26,6 +26,7 @@
 #include "strata/core/r9700_q4.hpp"
 #ifdef STRATA_RTX30_CUDA
 #include "strata/core/rtx30_q4.hpp"
+#include "strata/core/rtx40_q4.hpp"
 #endif  // STRATA_RTX30_CUDA
 #include "strata/core/emulate.hpp"
 #if !defined(__HIPCC__)
@@ -992,6 +993,11 @@ bool vhead_bitplane_enabled() {
     if (strata::core::rtx30_q4_active() &&
         strata::core::rtx30_q4_card_info().vram_bytes >= 28ULL * strata::core::kRtx30GiB &&
         strata::core::rtx30_q4_feature_exact("STRATA_RTX30_Q4_VHEAD", true) &&
+        vhead_bitplane_supported()) {
+        return true;
+    }
+    if (strata::core::rtx40_q4_high_vram() &&
+        strata::core::rtx40_q4_feature_exact("STRATA_RTX40_Q4_VHEAD", false) &&
         vhead_bitplane_supported()) {
         return true;
     }

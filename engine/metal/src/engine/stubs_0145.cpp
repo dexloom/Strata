@@ -166,6 +166,11 @@ namespace strata::prefill { void swiglu_split_f16(float const* p0, unsigned shor
 namespace strata::kernels { void ple_iq4nl_dequant(const uint8_t* p0, int64_t p1, float* p2, void* p3) { strata::metal_engine::missing("strata::kernels::ple_iq4nl_dequant"); } }
 namespace strata::kernels { void ple_q8_0_dequant(const uint8_t* p0, int64_t p1, float* p2, void* p3) { strata::metal_engine::missing("strata::kernels::ple_q8_0_dequant"); } }
 namespace strata::kernels { void ple_bf16_dequant(const uint8_t* p0, int64_t p1, float* p2, void* p3) { strata::metal_engine::missing("strata::kernels::ple_bf16_dequant"); } }
+namespace strata::kernels { bool ple_vram_upload(const uint8_t*, uint64_t, int, uint64_t, std::string&) { return false; } }
+namespace strata::kernels { void ple_vram_free() {} }
+namespace strata::kernels { bool ple_vram_ready() { return false; } }
+namespace strata::kernels { uint64_t ple_vram_bytes() { return 0; } }
+namespace strata::kernels { void ple_vram_gather_dequant(const uint32_t*, int64_t, float*, void*) {} }
 // STRATA_DEQUANT_SIDE (opt-in, CUDA only): off on Metal; the prompt path takes no second scratch and set_dequant_side(nullptr) keeps the serial form.
 namespace strata::prefill { bool gemm_dequant_side() { return false; } }
 auto strata::prefill::Gemm::set_dequant_side(uint16_t* p0, std::string& p1) -> bool { if (p0 == nullptr) return true; strata::metal_engine::missing("strata::prefill::Gemm::set_dequant_side"); return false; }

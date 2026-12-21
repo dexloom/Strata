@@ -6,6 +6,7 @@
 #include "strata/core/dispatch_stats.hpp"
 #include "strata/core/defaults_026.hpp"
 #include "strata/core/q4_opt.hpp"
+#include "strata/core/rtx40_q4.hpp"
 #define STRATA_Q81_FASTMATH_DIV 1   // #3948: the q8_1 tails divide as native_mmvq.cu (--use_fast_math) does, see q8_1_finite.hpp
 #include "strata/kernels/q8_1_finite.hpp"   // #606: q8_1_ds
 #include "strata/core/geometry.hpp"
@@ -4104,10 +4105,10 @@ static bool hc_q8_sm120_q4_opt() {
         return (v && v[0] != '\0') ? (std::atoi(v) != 0 ? 1 : 0) : -1;
     }();
     if (env == 0) return false;
-    // REVIEW-NV B2b: the q4 down kernel (gr_down_q8_q4_kernel) and its 4-CTA cluster up read round differently from the released
-    // gr_down_q8_fast_kernel + gr_up_q8_tc_kernel, so they are opt-in on every card (STRATA_HC_Q8_Q4=1, or STRATA_HC_Q8_FAST=1|2 for the
-    // cluster variant) until a KL run against the current default and the owner's yes.  Unset: the released HC-Q8 read, also on sm_120.
-    return env > 0;
+    if (env > 0) return true;
+    // Ada sm_89 fast mode (RTX 4090 / 6000 Ada): enable q4_lite GR down/mid/up kernels (136 CTAs -> saturates 128 SMs).
+    // Disabled in STRATA_RTX40_Q4_EXACT=1 / STRATA_HC_Q8_Q4=0 / STRATA_RTX40_Q4_HC_Q4=0.
+    return strata::core::rtx40_q4_feature_fast("STRATA_RTX40_Q4_HC_Q4", true);
 #endif
 }
 

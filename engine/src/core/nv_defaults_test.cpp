@@ -145,9 +145,10 @@ int main() {
         CHECK(nv_default_env(12, 0, false).size() == kSm120Base);
         unset("STRATA_SM120_PERF");
     }
-    // sm_89 (RTX 40 / Ada Lovelace): 17 switches (#6462 bit-exact + 0.2.19; L2_PF opt-in per #6431, QFUSE opt-in per #6583) + VERIFY_DEVICE_HITS for > 16 GiB (RTX 4090 24 GB)
+    // sm_89 (RTX 40 / Ada Lovelace): 17 base switches with STRATA_RTX40_Q4=0; RTX 40 Qwen4 stack adds Ada switches when enabled
     {
         unset("STRATA_SM89_PERF");
+        put("STRATA_RTX40_Q4", "0");
         const auto t = nv_default_env(8, 9, false);
         CHECK(t.size() == 17 + arch_q4n && find(t, "STRATA_HC_UPMIX") && *find(t, "STRATA_HC_UPMIX") == "1");
         CHECK(find(t, "STRATA_ADAPT_LAG") && *find(t, "STRATA_ADAPT_LAG") == "2");
@@ -168,6 +169,7 @@ int main() {
         put("STRATA_SM89_PERF", "0");
         CHECK(nv_default_env(8, 9, false).empty());
         unset("STRATA_SM89_PERF");
+        unset("STRATA_RTX40_Q4");
     }
     // sm_70 (Volta): 21 validated bit-exact switches; STRATA_DEFAULTS=026 and STRATA_SM70_PERF=0 leave it out
     {

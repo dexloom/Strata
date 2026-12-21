@@ -149,6 +149,7 @@ private:
     void* hipblaslt_state_ = nullptr;
     void* rocblas_state_ = nullptr;   // HIP: the rocBLAS solution table of f16_inplace (STRATA_ROCBLAS_TUNING)
     void* mxfp8_state_ = nullptr;     // CUDA 12.8+ sm_120+: cuBLASLt MXFP8 (VEC32_UE8M0) dense prefill state
+    void* ada_fp8_state_ = nullptr;   // CUDA 12.8+ sm_89 Ada (STRATA_RTX40_Q4=1 fast): cuBLASLt FP8 E4M3 dense prefill state
 #ifdef STRATA_RTX30_CUDA
     void* ampere_i8_state_ = nullptr; // CUDA 12.8+ sm_86 (STRATA_RTX30_Q4=1 fast): cuBLASLt INT8 / 16F dense prefill state
     uint64_t x_epoch_ = 1;            // Bumped at every HC step boundary, rebind, and set_stream

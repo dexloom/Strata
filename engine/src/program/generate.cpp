@@ -235,6 +235,7 @@
 #include "strata/core/rtx30_q4_draft.hpp"
 #include "strata/core/rtx30_serving_policy.hpp"
 #endif  // STRATA_RTX30_CUDA
+#include "strata/core/rtx40_q4.hpp"
 // REVIEW-NV M3: the engine's main card takes the #8211 drafting / batching defaults (a CUDA card of the strata/core/nv8211.hpp table).  Set once at
 // start; false on HIP, Metal and SYCL, which keep the 0.1.75.1 defaults (STRATA_SUFFIX_SHADOW, STRATA_BATCH_WIDE_DF2, STRATA_BATCH_ASYNC_COMMIT,
 // STRATA_SOLO_DF2_DEFER, the pipelined-groups MTP rows and the suffix index; each switch still wins in both directions).
@@ -5783,7 +5784,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    if ((o.ple_io != "direct" && o.ple_io != "mmap" && o.ple_io != "ram") || o.ple_row_cache < 0 || o.ple_inflight < 1 ||
+    if ((o.ple_io != "direct" && o.ple_io != "mmap" && o.ple_io != "ram" && o.ple_io != "vram") || o.ple_row_cache < 0 || o.ple_inflight < 1 ||
         o.ple_inflight > 1024 || !(o.ple_delay_us >= 0)) {
         std::fprintf(stderr, "strata generate: invalid --ple-io/--ple-row-cache/--ple-inflight/--ple-delay-us\n");
         return 2;
@@ -7323,7 +7324,7 @@ int main(int argc, char** argv) {
     float* ple_scratch = nullptr;
     if (!o.ple_gguf.empty()) {
         strata::kernels::PleIoOptions pio;
-        pio.mode = o.ple_io == "mmap" || o.ple_io == "ram" ? strata::kernels::PleIo::Mmap : strata::kernels::PleIo::Direct;
+        pio.mode = (o.ple_io == "mmap" || o.ple_io == "ram" || o.ple_io == "vram") ? strata::kernels::PleIo::Mmap : strata::kernels::PleIo::Direct;
         pio.lock = o.ple_io == "ram";
         const auto tpl = Clock::now();
         pio.max_inflight = (uint32_t) o.ple_inflight;
@@ -12932,6 +12933,43 @@ int main(int argc, char** argv) {
 
     mem_mark("the expert cache and the graphs");
     std::fprintf(stderr, "strata generate: session is up (engine %s)\n", STRATA_VERSION);
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_SYCL) && !defined(STRATA_USE_HIP)
+    // Zero-PCIe VRAM-resident PLE table (--ple-io vram, STRATA_PLE_VRAM=1, or automatic on >= 32 GiB sm_89 Ada cards):
+    // Uploaded AFTER session + expert cache allocation so it never steals a single expert slot, and only when >= 6 GiB
+    // VRAM headroom remains afterwards. Drops host PLE pages immediately to free ~10.7 GiB of host RAM for conv cache.
+    if (ple_table.is_open() && ple_table.raw_data() != nullptr && ple_table.raw_format_code() != 0) {
+        const char* pv_env = std::getenv("STRATA_PLE_VRAM");
+        const bool pv_off = (pv_env != nullptr && pv_env[0] == '0');
+        const bool pv_ask = (o.ple_io == "vram") || (pv_env != nullptr && pv_env[0] == '1');
+        const bool pv_auto = !pv_off && o.ple_io != "direct" && strata::core::rtx40_q4_high_vram(primary_device);
+        if (pv_ask || pv_auto) {
+            size_t fb = 0, tb = 0;
+            const uint64_t need = ple_table.table_bytes();
+            const uint64_t kPleVramHeadroom = pv_ask ? (2560ull << 20) : (6ull << 30);
+            if (cudaMemGetInfo(&fb, &tb) == cudaSuccess && fb >= need + kPleVramHeadroom) {
+                const auto tv0 = Clock::now();
+                std::string verr;
+                const uint64_t rb = ple_table.rows() > 0 ? need / ple_table.rows() : 0;
+                if (strata::kernels::ple_vram_upload(ple_table.raw_data(), ple_table.rows(),
+                                                     ple_table.raw_format_code(), rb, verr)) {
+                    ple_table.drop_host_pages();
+                    strata::core::set_locked_own_file_bytes(0);
+                    const double sec = std::chrono::duration<double>(Clock::now() - tv0).count();
+                    std::fprintf(stderr,
+                                 "strata generate: PLE table uploaded to VRAM (%.2f GiB, %s, %.1f GiB/s in %.2f s; host pages dropped, %.1f GiB VRAM left)\n",
+                                 (double) need / (double) (1ull << 30), ple_table.format(),
+                                 sec > 0.0 ? ((double) need / (double) (1ull << 30)) / sec : 0.0, sec,
+                                 (double) (fb - need) / (double) (1ull << 30));
+                } else {
+                    std::fprintf(stderr, "strata generate: PLE VRAM upload skipped (%s); keeping host PLE\n", verr.c_str());
+                }
+            } else if (pv_ask) {
+                std::fprintf(stderr, "strata generate: --ple-io vram skipped (need %.1f GiB + 6.0 GiB headroom, %.1f GiB free); keeping host PLE\n",
+                             (double) need / (double) (1ull << 30), (double) fb / (double) (1ull << 30));
+            }
+        }
+    }
+#endif
     auto run_head = [&](void* stream) -> bool {
         if (!native_head.loaded())
             return strata::core::lm_head(wt, g, ss.block, d_logits, stream, err);

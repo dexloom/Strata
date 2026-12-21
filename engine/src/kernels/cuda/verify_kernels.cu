@@ -22,6 +22,7 @@
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include "strata/core/rtx40_q4.hpp"
 
 #include <algorithm>
 #include <type_traits>
@@ -2484,7 +2485,7 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
             if (env_mode == 0) return 0;
             if constexpr (kVerifyMaxT < 16) {
 #ifdef STRATA_RTX30_CUDA
-                if (env_mode < 0 && strata::core::rtx30_q4_request().mode == 0) return 0;
+                if (env_mode < 0 && strata::core::rtx30_q4_request().mode == 0 && strata::core::rtx40_q4_request().mode == 0) return 0;
 #else  // not STRATA_RTX30_CUDA: the base text
                 if (env_mode < 0) return 0;
 #endif  // STRATA_RTX30_CUDA
@@ -2510,6 +2511,9 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
 #ifdef STRATA_RTX30_CUDA
                 } else if (strata::core::rtx30_q4_active(dev) &&
                            strata::core::rtx30_q4_env_sub("STRATA_RTX30_Q4_GDN_PIPE", true)) {
+                    resolved = 14;
+                } else if (strata::core::rtx40_q4_active(dev) &&
+                           strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_GDN_PIPE", true)) {
                     resolved = 14;
 #endif  // STRATA_RTX30_CUDA
                 } else if constexpr (kVerifyMaxT >= 16) {
@@ -2577,7 +2581,7 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
             if (env_min_t == 0) return 0;
             if constexpr (kVerifyMaxT < 16) {
 #ifdef STRATA_RTX30_CUDA
-                if (env_min_t < 0 && strata::core::rtx30_q4_request().mode == 0) return 0;
+                if (env_min_t < 0 && strata::core::rtx30_q4_request().mode == 0 && strata::core::rtx40_q4_request().mode == 0) return 0;
 #else  // not STRATA_RTX30_CUDA: the base text
                 if (env_min_t < 0) return 0;
 #endif  // STRATA_RTX30_CUDA
@@ -2601,6 +2605,9 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
 #ifdef STRATA_RTX30_CUDA
                 } else if (strata::core::rtx30_q4_active(dev) &&
                            strata::core::rtx30_q4_env_sub("STRATA_RTX30_Q4_GDN_BV8", false)) {
+                    resolved = 2;
+                } else if (strata::core::rtx40_q4_active(dev) &&
+                           strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_GDN_BV8", false)) {
                     resolved = 2;
 #endif  // STRATA_RTX30_CUDA
                 } else if constexpr (kVerifyMaxT >= 16) {
@@ -5049,7 +5056,11 @@ void l2_prefetch_ranges(const L2PrefetchSet& set, void* stream) {
     }
     s.first_chunk[s.n] = total;
     if (total == 0) return;
-    static const int blocks_env = [] { const char* e = std::getenv("STRATA_L2_PF_BLOCKS"); return e != nullptr ? std::atoi(e) : 8; }();
+    static const int blocks_env = [] {
+        const char* e = std::getenv("STRATA_L2_PF_BLOCKS");
+        if (e != nullptr && e[0] != '\0') return std::atoi(e);
+        return strata::core::rtx40_q4_active() ? 16 : 8;
+    }();
     const unsigned blocks = (unsigned) std::max(1, std::min(blocks_env, 64));
     l2_prefetch_kernel<<<blocks, 128, 0, (cudaStream_t) stream>>>(s, total);
     check("l2_prefetch_ranges");

@@ -26,6 +26,7 @@
 #include "strata/kernels/native_mmvq.hpp"
 #ifdef STRATA_RTX30_CUDA
 #include "strata/core/rtx30_q4.hpp"
+#include "strata/core/rtx40_q4.hpp"
 #endif  // STRATA_RTX30_CUDA
 #include "strata/kernels/dense_i8_tc.hpp"
 #include "strata/kernels/dp4a.hpp"
@@ -1745,11 +1746,131 @@ bool q8_v70_launch(const typename F::Block* w, const Q81Block* x, float* y, int 
     }
 }
 #endif
+#if !defined(__HIPCC__)
+// Bitwise-exact hoisted multi-row Q8_0 kernel (sm_80+, NCOLS = 3..8; ported from alesha-pro/Strata 86253c2c2):
+// Loads each column's Q8_1 activation pair (xu0, xu1, xd) once per k-block and hoists all ROWS weight loads together
+// before the dp4a loop, hiding DRAM latency and eliminating redundant L1 activation loads across rows while preserving
+// the exact per-(row, col) arithmetic, cross-warp partial order, and warp_sum butterfly of native_mmvq_multi_kernel.
+// Enabled by default on sm_89 under STRATA_RTX40_Q4 (STRATA_Q8_HOIST=0 turns it off; =1 forces on any sm_80+).
+template<int NCOLS, int ROWS>
+__launch_bounds__(WARPS * WARP)
+__global__ void q8_0_hoisted_rows_kernel(const Q80Block* __restrict__ w, const Q81Block* __restrict__ x,
+                                         float* __restrict__ y, int n_in, int n_out) {
+    const int tid = WARP * int(threadIdx.y) + int(threadIdx.x);
+    const int row0 = ROWS * int(blockIdx.x);
+    const int bpr = n_in / 32;
+    const int kqs = 2 * (tid % 4);
+    float tmp[NCOLS][ROWS] = {};
+    for (int kbx = tid / 4; kbx < bpr; kbx += 32) {
+        int xu0[NCOLS], xu1[NCOLS];
+        float xd[NCOLS];
+#pragma unroll
+        for (int j = 0; j < NCOLS; ++j) {
+            const Q81Block* xb = x + std::size_t(j) * bpr + kbx;
+            const int* qp = reinterpret_cast<const int*>(xb->qs) + kqs;
+            xu0[j] = qp[0];
+            xu1[j] = qp[1];
+            xd[j] = __low2float(xb->ds);
+        }
+        int wv0[ROWS], wv1[ROWS];
+        float wd[ROWS];
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) {
+            if (row0 + i < n_out) {
+                const Q80Block* wb = w + std::size_t(row0 + i) * bpr + kbx;
+                wv0[i] = load_int_b2(wb->qs, kqs);
+                wv1[i] = load_int_b2(wb->qs, kqs + 1);
+                wd[i] = __half2float(wb->d);
+            }
+        }
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) {
+            if (row0 + i < n_out) {
+#pragma unroll
+                for (int j = 0; j < NCOLS; ++j) {
+                    int s = STRATA_DP4A(wv0[i], xu0[j], 0);
+                    s = STRATA_DP4A(wv1[i], xu1[j], s);
+                    tmp[j][i] += wd[i] * xd[j] * float(s);
+                }
+            }
+        }
+    }
+    __shared__ float partial[WARPS - 1][NCOLS][ROWS][WARP];
+    if (threadIdx.y > 0) {
+#pragma unroll
+        for (int j = 0; j < NCOLS; ++j)
+#pragma unroll
+            for (int i = 0; i < ROWS; ++i) partial[threadIdx.y - 1][j][i][threadIdx.x] = tmp[j][i];
+    }
+    __syncthreads();
+    if (threadIdx.y > 0) return;
+#pragma unroll
+    for (int j = 0; j < NCOLS; ++j) {
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) {
+#pragma unroll
+            for (int l = 0; l < WARPS - 1; ++l) tmp[j][i] += partial[l][j][i][threadIdx.x];
+            tmp[j][i] = warp_sum(tmp[j][i]);
+            if (threadIdx.x == i && row0 + i < n_out) y[std::size_t(j) * n_out + row0 + i] = tmp[j][i];
+        }
+    }
+}
+
+bool q8_hoist_ok() {
+    static const int env = [] {
+        const char* v = std::getenv("STRATA_Q8_HOIST");
+        if (!v || !v[0]) return -1;
+        return v[0] != '0' ? 1 : 0;
+    }();
+    if (env == 0) return false;
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 16) return false;
+#ifdef STRATA_RTX30_CUDA
+    if (env < 0) return strata::core::rtx40_q4_active(dev) && strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_Q8_HOIST", true);
+#else
+    if (env < 0) return false;
+#endif
+    static int ok[16] = {};
+    if (ok[dev] == 0) {
+        int maj = 0;
+        ok[dev] = (cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess && maj >= 8) ? 1 : -1;
+        (void) cudaGetLastError();
+    }
+    return ok[dev] > 0;
+}
+
+template<typename F, int NCOLS>
+bool q8_hoist_launch(const typename F::Block* w, const Q81Block* x, float* y, int n_in, int n_out, cudaStream_t s) {
+    if constexpr (!std::is_same_v<F, SmallTraits<Q80Block, 8>> || NCOLS < 3) {
+        (void) w; (void) x; (void) y; (void) n_in; (void) n_out; (void) s;
+        return false;
+    } else {
+        if (!g_multi_exact || !q8_hoist_ok() || n_in < 32 || (n_in & 31) != 0) return false;
+        const dim3 threads(WARP, WARPS);
+        if (n_out >= 8192) {
+            if constexpr (NCOLS >= 5) {
+                q8_0_hoisted_rows_kernel<NCOLS, 4><<<unsigned((std::size_t(n_out) + 3) / 4), threads, 0, s>>>(w, x, y, n_in, n_out);
+            } else {
+                q8_0_hoisted_rows_kernel<NCOLS, 2><<<unsigned((std::size_t(n_out) + 1) / 2), threads, 0, s>>>(w, x, y, n_in, n_out);
+            }
+            return true;
+        }
+        if (n_out < 2048 || n_in < 1024) {
+            q8_0_hoisted_rows_kernel<NCOLS, 2><<<unsigned((std::size_t(n_out) + 1) / 2), threads, 0, s>>>(w, x, y, n_in, n_out);
+            return true;
+        }
+        return false;
+    }
+}
+#endif
 template<typename F, int NCOLS>
 void launch_multi_n(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, cudaStream_t s) {
     const auto* w = static_cast<const typename F::Block*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     if (b6_launch<F, NCOLS>(w, x, y, n_in, n_out, s)) return;   // STRATA_B6_MMVQ_ROWS
+#if !defined(__HIPCC__)
+    if (q8_hoist_launch<F, NCOLS>(w, x, y, n_in, n_out, s)) return;   // STRATA_Q8_HOIST (sm_89 / GSQ-RCO Q8_0 dense)
+#endif
 #if !defined(__HIPCC__)
     if (q8_v70_launch<F, NCOLS>(w, x, y, n_in, n_out, s)) return;   // STRATA_Q8_V70 (Volta)
 #endif
@@ -5415,6 +5536,7 @@ constexpr Il58Arch kIl58Arch[] = {
     {80, kIlRows58_80, sizeof(kIlRows58_80) / sizeof(IlRows58)},
 #ifdef STRATA_RTX30_CUDA
     {861, kIlRows58_86, sizeof(kIlRows58_86) / sizeof(IlRows58)},   // sm_86 under STRATA_RTX30_Q4=1
+    {891, kIlRows58_120, sizeof(kIlRows58_120) / sizeof(IlRows58)}, // sm_89 80+ SM (RTX 4090 / 6000 Ada) under STRATA_RTX40_Q4=1
 #endif  // STRATA_RTX30_CUDA
     {120, kIlRows58_120, sizeof(kIlRows58_120) / sizeof(IlRows58)},
     {1201, kIlRows58_120, sizeof(kIlRows58_120) / sizeof(IlRows58)},   // a 12.0 card with 80+ SMs (il_cc)
@@ -5456,6 +5578,9 @@ constexpr Il1Arch kIl1Arch[] = {
     {861, kIl1Rows_86, sizeof(kIl1Rows_86) / sizeof(Il1Rows)},   // sm_86 under STRATA_RTX30_Q4=1
 #endif  // STRATA_RTX30_CUDA
     {89, kIl1Rows_89, sizeof(kIl1Rows_89) / sizeof(Il1Rows)},   // Ada: the RTX 4070 and 4080 agree
+#ifdef STRATA_RTX30_CUDA
+    {891, kIl1Rows_89, sizeof(kIl1Rows_89) / sizeof(Il1Rows)},  // Ada 80+ SM under STRATA_RTX40_Q4=1
+#endif  // STRATA_RTX30_CUDA
 };
 bool il_env_on(const char* name) {
     const char* v = std::getenv(name);
@@ -5483,6 +5608,9 @@ constexpr IlArch kIlArch[] = {
     {861, kIlRows_86_rtx30, sizeof(kIlRows_86_rtx30) / sizeof(IlRows)},   // STRATA_RTX30_Q4=1 on sm_86 (RTX 3090 Ti measured)
 #endif  // STRATA_RTX30_CUDA
     {89, kIlRows_89, sizeof(kIlRows_89) / sizeof(IlRows)},   // Ada: the cells where an RTX 4070 and an RTX 4080 agree
+#ifdef STRATA_RTX30_CUDA
+    {891, kIlRows_89, sizeof(kIlRows_89) / sizeof(IlRows)},  // Ada 80+ SM under STRATA_RTX40_Q4=1
+#endif  // STRATA_RTX30_CUDA
     // 147-verify: RTX PRO 5000 Blackwell (110 SMs).  Only 12.0 cards with 80+ SMs (il_cc's 1201) take it: the shared table
     // was measured on an RTX 5070 (48 SMs) and stays that card's
     {1201, kIlRows_120, sizeof(kIlRows_120) / sizeof(IlRows)},
@@ -5580,6 +5708,10 @@ int il_cc() {
         if (cc[dev] == 86 && strata::core::rtx30_q4_active(dev) &&
             strata::core::rtx30_q4_env_sub("STRATA_RTX30_Q4_MMVQ_IL58", true))
             cc[dev] = 861;
+        if (cc[dev] == 89 && strata::core::rtx40_q4_active(dev) &&
+            strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_MMVQ_IL58", true) &&
+            cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev) == cudaSuccess && sms >= 80)
+            cc[dev] = 891;
 #endif  // STRATA_RTX30_CUDA
         // STRATA_MMVQ_IL_SM80=0: an sm_80 card takes the shared table as before kIlRows_80 (A/B)
         if (cc[dev] == 80 && !strata::sm80_default_on(std::getenv("STRATA_MMVQ_IL_SM80"), strata::qwen_defaults_026())) cc[dev] = 81;   // =0 or STRATA_DEFAULTS=026
@@ -5593,15 +5725,15 @@ int il_rows(int type, int ncols, int n_out) { return native_mmvq_il_rows_for(il_
 int il_pf_table(int type, int ncols, int n_out) {
     const int cc = il_cc();
 #ifdef STRATA_RTX30_CUDA
-    if ((cc != 80 && cc != 70 && cc != 861 && cc != 1201) || ncols < 2 || ncols > 8) return 0;
+    if ((cc != 80 && cc != 70 && cc != 861 && cc != 891 && cc != 1201) || ncols < 2 || ncols > 8) return 0;
 #else  // not STRATA_RTX30_CUDA: the base text
     if ((cc != 80 && cc != 70 && cc != 1201) || ncols < 2 || ncols > 8) return 0;
 #endif  // STRATA_RTX30_CUDA
     const int cls = n_out < 2048 ? 0 : n_out < 4096 ? 1 : n_out < 8192 ? 2 : n_out < 12288 ? 3 : 4;
     if (ncols <= 4) {
 #ifdef STRATA_RTX30_CUDA
-        const IlPf* tbl = cc == 70 ? kIlPf_70 : cc == 861 ? kIlPf_86 : cc == 1201 ? kIlPf_120 : kIlPf_80;
-        const size_t n = cc == 70 ? sizeof(kIlPf_70) / sizeof(IlPf) : cc == 861 ? sizeof(kIlPf_86) / sizeof(IlPf) : cc == 1201 ? sizeof(kIlPf_120) / sizeof(IlPf) : sizeof(kIlPf_80) / sizeof(IlPf);
+        const IlPf* tbl = cc == 70 ? kIlPf_70 : (cc == 861 || cc == 891) ? kIlPf_86 : cc == 1201 ? kIlPf_120 : kIlPf_80;
+        const size_t n = cc == 70 ? sizeof(kIlPf_70) / sizeof(IlPf) : (cc == 861 || cc == 891) ? sizeof(kIlPf_86) / sizeof(IlPf) : cc == 1201 ? sizeof(kIlPf_120) / sizeof(IlPf) : sizeof(kIlPf_80) / sizeof(IlPf);
 #else  // not STRATA_RTX30_CUDA: the base text
         const IlPf* tbl = cc == 70 ? kIlPf_70 : cc == 1201 ? kIlPf_120 : kIlPf_80;
         const size_t n = cc == 70 ? sizeof(kIlPf_70) / sizeof(IlPf) : cc == 1201 ? sizeof(kIlPf_120) / sizeof(IlPf) : sizeof(kIlPf_80) / sizeof(IlPf);
@@ -5610,8 +5742,8 @@ int il_pf_table(int type, int ncols, int n_out) {
             if (tbl[i].type == type) return tbl[i].v[ncols - 2][cls];
     } else {
 #ifdef STRATA_RTX30_CUDA
-        const IlPf58* tbl = cc == 70 ? kIlPf58_70 : cc == 861 ? kIlPf58_86 : cc == 1201 ? kIlPf58_120 : kIlPf58_80;
-        const size_t n = cc == 70 ? sizeof(kIlPf58_70) / sizeof(IlPf58) : cc == 861 ? sizeof(kIlPf58_86) / sizeof(IlPf58) : cc == 1201 ? sizeof(kIlPf58_120) / sizeof(IlPf58) : sizeof(kIlPf58_80) / sizeof(IlPf58);
+        const IlPf58* tbl = cc == 70 ? kIlPf58_70 : (cc == 861 || cc == 891) ? kIlPf58_86 : cc == 1201 ? kIlPf58_120 : kIlPf58_80;
+        const size_t n = cc == 70 ? sizeof(kIlPf58_70) / sizeof(IlPf58) : (cc == 861 || cc == 891) ? sizeof(kIlPf58_86) / sizeof(IlPf58) : cc == 1201 ? sizeof(kIlPf58_120) / sizeof(IlPf58) : sizeof(kIlPf58_80) / sizeof(IlPf58);
 #else  // not STRATA_RTX30_CUDA: the base text
         const IlPf58* tbl = cc == 70 ? kIlPf58_70 : cc == 1201 ? kIlPf58_120 : kIlPf58_80;
         const size_t n = cc == 70 ? sizeof(kIlPf58_70) / sizeof(IlPf58) : cc == 1201 ? sizeof(kIlPf58_120) / sizeof(IlPf58) : sizeof(kIlPf58_80) / sizeof(IlPf58);
@@ -5631,6 +5763,12 @@ bool il_pf_default_on(int type, int ncols) {
         for (const IlEnvRow& e : il_env_rows())
             if (e.type == type && e.ncols == ncols) return false;
         return type == 14;   // Q6_K pf3 only (0-ULP bitwise equal, measured -16% to -44% on sm_86)
+    }
+    if (cc == 891) {
+        if (!strata::core::rtx40_q4_env_sub("STRATA_RTX40_Q4_MMVQ_PF", true)) return false;
+        for (const IlEnvRow& e : il_env_rows())
+            if (e.type == type && e.ncols == ncols) return false;
+        return type == 14;   // Q6_K pf3 only (0-ULP bitwise equal)
     }
     if (cc != 1201 || strata::qwen_defaults_026() || !strata::sm120_series() || !strata::nv8211_current()) return false;
 #else  // not STRATA_RTX30_CUDA: the base text

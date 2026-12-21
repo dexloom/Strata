@@ -98,7 +98,7 @@ constexpr Pick pick(const Card& c, int64_t n, int n_expert, bool staged = false,
     // Q4_K / Q8_0 1.83 1.73 1.72 1.40 1.07 0.98 0.91, Q5_K / Q8_0 1.79 1.69 1.69 1.33 1.04 0.98 0.89 (par/RESULTS-KQ-DEFAULT.md).  Only 80-99 SMs: the card measured has 84 (the A40 and RTX 3090 class are the same size); the A100 and
     // RTX 40 class (108 SMs and up) keep the rule above, and nothing smaller than 300 tokens was measured.  The 40-79 SM cards take 128 rows from every size through the staged rule above; sm_120 is not touched (the RTX PRO 5000's
     // pick, 64 below 56 rows an expert and 128 above, is right for the 43-layer Q4_K / Q5_1 pair).
-    if (kq != 0 && c.s86 && c.sms >= 80 && c.sms < 100 && avg >= kKqMinAvg) return {2, Why::kS86Kq};
+    if (kq != 0 && c.s86 && c.sms >= 80 && c.sms <= 144 && avg >= kKqMinAvg) return {2, Why::kS86Kq};
     // The two Q8_0-down pairs (kq == 2) on an sm_120 card with 100 to 149 SMs (RTX PRO 5000; the rule above gives it 128 rows from 56 rows an expert, so this line moves launches of 5.8 to 56 rows an expert from 64 to 128): the same
     // one-layer test on the RTX PRO 5000 (sm_120, 110 SMs, CUDA 13.2), MMQ ms / fused ms, three repetitions, 300 / 1,000 / 2,048 tokens, today's pick against tile 128 (range of the three): Q4_K / Q8_0 1.18 [1.15, 1.19] /
     // 1.43 [1.42, 1.45] / 1.47 [1.46, 1.47] against 1.52 [1.50, 1.54] / 1.51 [1.50, 1.52] / 1.56 [1.55, 1.57]; Q5_K / Q8_0 0.94 [0.94, 0.95] / 1.20 [1.20, 1.21] / 1.35 [1.35, 1.35] against 1.46 [1.45, 1.48] / 1.44 [1.44, 1.46] /

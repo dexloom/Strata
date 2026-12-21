@@ -27,6 +27,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace strata::kernels {
 
@@ -136,5 +137,15 @@ void ple_q8_0_dequant(const uint8_t* raw, int64_t rows, float* out, void* stream
 /// STRATA_PLE_COMPACT: `rows` raw BF16 PLE rows (PleTable::gather_raw_bf16, PLE_ROW_BYTES_BF16 each) to PLE_HEAD_DIM
 /// floats each, bitwise identical to bf16_dequant_row (the top half of a float32: a shift, no rounding), on `stream`.
 void ple_bf16_dequant(const uint8_t* raw, int64_t rows, float* out, void* stream);
+
+/// Zero-PCIe VRAM-resident PLE table (48 GB+ GPUs / --ple-io vram / STRATA_PLE_VRAM=1):
+/// Uploads the raw PLE table (fmt_code: 1 = IQ4_NL, 2 = Q8_0, 3 = BF16) onto the current GPU device once,
+/// and gathers+dequantizes `rows` row indices directly into `out` (rows * PLE_HEAD_DIM floats) on `stream`.
+/// Bitwise identical to PleTable::gather_batch + ple_*_dequant.
+bool ple_vram_upload(const uint8_t* host_table, uint64_t table_rows, int fmt_code, uint64_t row_bytes, std::string& err);
+void ple_vram_free();
+bool ple_vram_ready();
+uint64_t ple_vram_bytes();
+void ple_vram_gather_dequant(const uint32_t* d_rows, int64_t rows, float* out, void* stream);
 
 }  // namespace strata::kernels
